@@ -10,6 +10,9 @@ const { framework, CONTRACTS } = require('./contracts');
 const { uid } = require('./util');
 const { prepare, classify, applyContractData } = require('./documents');
 const { displayName } = require('./parsers/bytes');
+const acc = require('./accepted');
+const { scanRecords, buildAtDividingDate } = require('./progress');
+const { toMspXml } = require('./export/mspdi');
 
 const VERSION = '1.0.0';
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
@@ -53,9 +56,10 @@ async function runReview(job, project, reqBody) {
   if (cmpReq) {
     job.message = 'Reading the earlier programme…';
     try {
-      const src = earlierSource(p, cmpReq);
+      const src = earlierSource(p, cmpReq, meta);
       earlier = (await readProgramme(store.filePath(p.id, src.file), src.fileName)).programme;
-      compare = { kind: cmpReq.kind, name: displayName(src.name), label: src.label };
+      compare = { kind: cmpReq.kind, name: displayName(src.name), label: src.label, acceptedDate: src.acceptedDate || null };
+      if (src.note) job.notes.push(src.note);
     } catch (e) { job.notes.push(`The earlier programme could not be read: ${e.message}`); }
   }
 
@@ -85,14 +89,21 @@ const contractSummary = fw => ({ key: fw.key, label: fw.label, short: fw.short, 
 // What to compare with. Revised and clause 62.2 programmes default to the Accepted Programme.
 function compareRequest(reqBody, meta, p) {
   const c = reqBody.compareTo;
-  if (c === undefined) return p.accepted && (meta.type === 'revised' || meta.type === 'ce') ? { kind: 'accepted' } : null;
-  if (!c || !c.kind || c.kind === 'none') return null;
+  if (c === undefined) return p.accepted && (meta.type === 'revised' || meta.type === 'ce') ? { kind: 'accepted' } : null;  if (!c || !c.kind || c.kind === 'none') return null;
   return c;
 }
-function earlierSource(p, c) {
+function earlierSource(p, c, meta = {}) {
   if (c.kind === 'accepted') {
-    if (!p.accepted) throw new Error('No Accepted Programme has been added to this project.');
-    return { file: p.accepted.file, fileName: p.accepted.name, name: p.accepted.name, label: 'the Accepted Programme' };
+    // A compensation event is assessed against the Accepted Programme current at the dividing date.
+    const { entry, atDividing, note } = acc.pick(p, { id: c.id, dividingDate: meta.type === 'ce' && !c.id ? meta.dividingDate : null });
+    if (!entry) throw new Error(note || 'No Accepted Programme has been added to this project.');
+    const when = entry.acceptedDate ? `, accepted ${entry.acceptedDate}` : '';
+    return { file: entry.file, fileName: entry.name, name: entry.name, acceptedDate: entry.acceptedDate, note, label: atDividing ? `the Accepted Programme current at the dividing date (${displayName(entry.name)}${when})` : `the Accepted Programme (${displayName(entry.name)}${when})` };
+  }
+  if (c.kind === 'update') {
+    const u = (p.updates || []).find(x => x.id === c.id);
+    if (!u) throw new Error('That programme at the dividing date is no longer on the project.');
+    return { file: u.file, fileName: u.file, name: u.name, label: `the programme at the dividing date (${u.dividingDate}, updated from the Supervisor's records)` };
   }
   if (c.kind === 'review') {
     const r = store.getReview(p.id, c.id);
@@ -125,6 +136,7 @@ async function api(req, res, parts, query) {
   }
   const p = id ? store.getProject(id) : null;
   if (!p) return send(res, 404, { error: 'Project not found' });
+  acc.sync(p); // older projects held a single Accepted Programme
 
   if (!b && req.method === 'GET') return send(res, 200, { ...p, reviews: store.listReviews(id) });
   if (!b && req.method === 'PUT') {
@@ -139,12 +151,13 @@ async function api(req, res, parts, query) {
     const kind = String(query.get('kind') || 'upload'); // 'accepted' | 'upload'
     const f = store.saveFile(id, name, await body(req));
     if (kind === 'accepted') {
-      if (p.accepted) store.deleteFile(id, p.accepted.file);
-      p.accepted = f;
+      // Earlier Accepted Programmes are kept: a compensation event uses the one current at its dividing date.
       try {
         const r = await readProgramme(store.filePath(id, f.file), f.name);
-        p.accepted.summary = r.programme ? { source: r.programme.source, activities: r.programme.activities.length, dataDate: r.programme.dataDate } : { source: 'pdf' };
-      } catch (e) { p.accepted.summary = { error: e.message }; }
+        f.summary = { source: r.programme.source, activities: r.programme.activities.length, dataDate: r.programme.dataDate };
+      } catch (e) { store.deleteFile(id, f.file); return send(res, 400, { error: e.message }); }
+      f.acceptedDate = /^\d{4}-\d{2}-\d{2}$/.test(query.get('acceptedDate') || '') ? query.get('acceptedDate') : f.added.slice(0, 10);
+      acc.add(p, f);
     } else {
       // Read it now (except .mpp, which needs MS Project and is slow) so a bad file is reported straight away.
       if (!/\.mpp$/i.test(name)) {
@@ -186,21 +199,56 @@ async function api(req, res, parts, query) {
     const r = prepare(p, loadDocs(p));
     return send(res, 200, { contractData: r.contractData, scope: r.scope ? { derived: r.scope.derived, count: r.scope.total } : null });
   }
-  if (b === 'accepted' && req.method === 'POST') {
-    // Make the programme from a review the Accepted Programme.
-    const { reviewId } = await json(req);
+  if (b === 'accepted' && !c && req.method === 'POST') {
+    // Make the programme from a review an Accepted Programme.
+    const { reviewId, acceptedDate } = await json(req);
     const r = store.getReview(id, reviewId);
     if (!r || !r.programmeFile) return send(res, 400, { error: 'That review has no stored programme.' });
     const f = store.saveFile(id, `${r.programme.name}.prog.json`, fs.readFileSync(store.filePath(id, r.programmeFile)));
-    if (p.accepted) store.deleteFile(id, p.accepted.file);
-    p.accepted = { ...f, summary: { source: r.programme.source, activities: r.programme.activities, dataDate: r.programme.dataDate }, fromReview: r.id };
+    acc.add(p, { ...f, summary: { source: r.programme.source, activities: r.programme.activities, dataDate: r.programme.dataDate }, fromReview: r.id, acceptedDate: /^\d{4}-\d{2}-\d{2}$/.test(acceptedDate || '') ? acceptedDate : f.added.slice(0, 10) });
     store.saveProject(p);
     return send(res, 200, { ...p, reviews: store.listReviews(id) });
   }
+  if (b === 'accepted' && c && req.method === 'PUT') {
+    const { acceptedDate } = await json(req);
+    acc.setDate(p, c, acceptedDate); store.saveProject(p);
+    return send(res, 200, { ...p, reviews: store.listReviews(id) });
+  }
   if (b === 'accepted' && req.method === 'DELETE') {
-    if (p.accepted) store.deleteFile(id, p.accepted.file);
-    p.accepted = null; store.saveProject(p);
-    return send(res, 200, p);
+    const gone = acc.remove(p, c || p.accepted?.id);
+    if (gone?.file) store.deleteFile(id, gone.file);
+    store.saveProject(p);
+    return send(res, 200, { ...p, reviews: store.listReviews(id) });
+  }
+
+  // Progress from the Supervisor's records to a dividing date, and the programme updated with it.
+  if (b === 'progress' && (c === 'scan' || c === 'build') && req.method === 'POST') {
+    const q = await json(req);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(q.dividingDate || '')) return send(res, 400, { error: 'Enter the dividing date first.' });
+    const { entry, note } = acc.pick(p, { id: q.baseId, dividingDate: q.dividingDate });
+    if (!entry) return send(res, 400, { error: 'Add the Accepted Programme current at the dividing date first.' });
+    const base = (await readProgramme(store.filePath(id, entry.file), entry.name)).programme;
+    const baseInfo = { id: entry.id, name: displayName(entry.name), acceptedDate: entry.acceptedDate, dataDate: base.dataDate, logic: !base.logicUnavailable, note };
+    if (c === 'scan') return send(res, 200, { base: baseInfo, ...scanRecords(base, q.records || [], q.dividingDate) });
+    const label = `the Accepted Programme ${displayName(entry.name)}${entry.acceptedDate ? ` (accepted ${entry.acceptedDate})` : ''}`;
+    const { programme, summary } = buildAtDividingDate(base, label, q.dividingDate, q.updates || [], q.asPlanned !== false);
+    const uidv = uid();
+    const f = store.saveFile(id, `${uidv}.prog.json`, Buffer.from(JSON.stringify(programme)));
+    const u = { id: uidv, file: f.file, name: programme.name, dividingDate: q.dividingDate, base: baseInfo, ceRef: q.ceRef || '', created: f.added, summary };
+    p.updates = [...(p.updates || []), u];
+    store.saveProject(p);
+    return send(res, 200, { project: { ...p, reviews: store.listReviews(id) }, update: u });
+  }
+  if (b === 'updates' && c && req.method === 'GET') {
+    const u = (p.updates || []).find(x => x.id === c);
+    if (!u) return send(res, 404, { error: 'Not found' });
+    const prog = JSON.parse(fs.readFileSync(store.filePath(id, u.file), 'utf8'));
+    return send(res, 200, { name: `${u.name}.xml`, xml: toMspXml(prog, { title: u.name }) });
+  }
+  if (b === 'updates' && c && req.method === 'DELETE') {
+    const u = (p.updates || []).find(x => x.id === c);
+    if (u) { store.deleteFile(id, u.file); p.updates = p.updates.filter(x => x.id !== c); store.saveProject(p); }
+    return send(res, 200, { ...p, reviews: store.listReviews(id) });
   }
   if (b === 'reviews' && !c && req.method === 'POST') {
     const reqBody = await json(req);

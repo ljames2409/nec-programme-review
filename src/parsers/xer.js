@@ -27,6 +27,37 @@ const CONSTRAINT = {
 };
 const HARD = new Set(['CS_MSO', 'CS_MEO', 'CS_MANDSTART', 'CS_MANDFIN', 'CS_MSOB', 'CS_MEOB']);
 
+// P6 calendar data: which weekdays are worked (P6 numbers Sunday as 1) and the exception days.
+// Exception dates are day serials counted from 30 Dec 1899; an exception with no work periods is a holiday.
+function workPattern(data) {
+  const s = String(data || '');
+  const workDays = [false, true, true, true, true, true, false];
+  const dow = s.indexOf('DaysOfWeek'), exc = s.indexOf('Exceptions');
+  if (dow >= 0) {
+    const sect = s.slice(dow, exc > dow ? exc : undefined);
+    const marks = [...sect.matchAll(/\(0\|\|([1-7])\(\)\(/g)];
+    if (marks.length === 7) marks.forEach((m, i) => {
+      const body = sect.slice(m.index, marks[i + 1]?.index ?? sect.length);
+      workDays[(+m[1] - 1) % 7] = /s\|\d/.test(body);
+    });
+  }
+  const sm = s.slice(dow >= 0 ? dow : 0).match(/s\|(\d{1,2}):(\d{2})/);
+  const startHour = sm ? +sm[1] + +sm[2] / 60 : 8;
+  const holidays = [], workingExceptions = [];
+  if (exc >= 0) {
+    const sect = s.slice(exc);
+    const marks = [...sect.matchAll(/\(d\|(\d+)\)/g)];
+    marks.forEach((m, i) => {
+      const iso = new Date(Date.UTC(1899, 11, 30) + +m[1] * 864e5).toISOString().slice(0, 10);
+      const body = sect.slice(m.index + m[0].length, marks[i + 1]?.index ?? sect.length);
+      (/s\|\d/.test(body) ? workingExceptions : holidays).push(iso);
+    });
+  }
+  return { workDays, holidays, workingExceptions, startHour };
+}
+
+const hourOf = s => { const m = String(s || '').match(/\s(\d{1,2}):\d{2}/); return m ? +m[1] : null; };
+
 function parseXer(buf) {
   const t = readTables(decodeText(buf));
   if (!t.TASK) throw new Error('This .xer file has no activities (TASK table missing).');
@@ -41,7 +72,15 @@ function parseXer(buf) {
   const proj = projects.find(p => p.proj_id === projId) || {};
 
   const cal = {};
-  for (const c of t.CALENDAR?.rows || []) cal[c.clndr_id] = { name: c.clndr_name, hpd: parseFloat(c.day_hr_cnt) || 8 };
+  for (const c of t.CALENDAR?.rows || []) cal[c.clndr_id] = { name: c.clndr_name, hpd: parseFloat(c.day_hr_cnt) || 8, base: c.base_clndr_id, ...workPattern(c.clndr_data) };
+  // Project and resource calendars inherit the holidays and exceptions of their base (global) calendar.
+  for (const c of Object.values(cal)) {
+    const b = cal[c.base];
+    if (!b || b === c) continue;
+    const own = new Set([...c.holidays, ...c.workingExceptions]);
+    c.holidays = [...c.holidays, ...b.holidays.filter(d => !own.has(d))];
+    c.workingExceptions = [...c.workingExceptions, ...b.workingExceptions.filter(d => !own.has(d))];
+  }
   const hpdOf = id => cal[id]?.hpd || 8;
 
   const wbs = {};
@@ -81,14 +120,16 @@ function parseXer(buf) {
       actualStart: isoDate(r.act_start_date), actualFinish: isoDate(r.act_end_date),
       plannedStart: isoDate(r.target_start_date), plannedFinish: isoDate(r.target_end_date),
       durationDays: h(r.target_drtn_hr_cnt),
-      remainingDays: h(r.remain_drtn_hr_cnt),
+      // Kept precise: the rescheduler adds these up along long chains.
+      remainingDays: r.remain_drtn_hr_cnt === '' || r.remain_drtn_hr_cnt == null ? null : Math.round(parseFloat(r.remain_drtn_hr_cnt) / hpd * 1000) / 1000,
       totalFloatDays: tf,
       freeFloatDays: status === 'complete' ? null : h(r.free_float_hr_cnt),
       critical: status !== 'complete' && (r.driving_path_flag === 'Y' || (tf != null && tf <= critHrs / hpd)),
-      constraint: r.cstr_type ? { type: CONSTRAINT[r.cstr_type] || r.cstr_type, date: isoDate(r.cstr_date), hard: HARD.has(r.cstr_type) } : null,
-      constraint2: r.cstr_type2 ? { type: CONSTRAINT[r.cstr_type2] || r.cstr_type2, date: isoDate(r.cstr_date2), hard: HARD.has(r.cstr_type2) } : null,
+      constraint: r.cstr_type ? { type: CONSTRAINT[r.cstr_type] || r.cstr_type, date: isoDate(r.cstr_date), hour: hourOf(r.cstr_date), hard: HARD.has(r.cstr_type) } : null,
+      constraint2: r.cstr_type2 ? { type: CONSTRAINT[r.cstr_type2] || r.cstr_type2, date: isoDate(r.cstr_date2), hour: hourOf(r.cstr_date2), hard: HARD.has(r.cstr_type2) } : null,
       pct: parseFloat(r.phys_complete_pct) || 0,
       calendar: cal[r.clndr_id]?.name || '',
+      calendarId: r.clndr_id || null,
       resources: taskRes[r.task_id] || []
     };
     Object.defineProperty(a, '_hpd', { value: hpd, enumerable: false });
@@ -104,7 +145,7 @@ function parseXer(buf) {
     relationships.push({
       pred: pred.key, succ: succ.key,
       type: (p.pred_type || 'PR_FS').replace('PR_', ''),
-      lagDays: round1((parseFloat(p.lag_hr_cnt) || 0) / succ._hpd)
+      lagDays: Math.round((parseFloat(p.lag_hr_cnt) || 0) / succ._hpd * 1000) / 1000
     });
   }
   if (external) warnings.push(`${external} relationship(s) link to activities in other projects and were ignored.`);
@@ -116,7 +157,8 @@ function parseXer(buf) {
     projectStart: isoDate(proj.plan_start_date),
     projectFinish: isoDate(proj.scd_end_date),
     exportedBy: new TextDecoder('windows-1252').decode(buf.subarray(0, 300)).split(/\r?\n/)[0].split('\t').slice(5, 6)[0] || '',
-    calendars: Object.values(cal).map(c => ({ name: c.name, hoursPerDay: c.hpd })),
+    dataDateHour: hourOf(proj.last_recalc_date || proj.next_data_date),
+    calendars: Object.entries(cal).map(([id, c]) => ({ id, name: c.name, hoursPerDay: c.hpd, startHour: c.startHour, workDays: c.workDays, holidays: c.holidays, workingExceptions: c.workingExceptions })),
     activities,
     relationships,
     warnings

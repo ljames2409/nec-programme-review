@@ -41,6 +41,22 @@ function matchMilestone(acts, item, extra, must) {
   return bestScore >= 2 || (bestScore >= 1 && want.length <= 2) ? best : null;
 }
 
+// Planned Completion: a Completion milestone (excluding sectional ones), else the latest finish.
+function findCompletion(prog) {
+  const work = prog.activities.filter(a => a.type !== 'wbs_summary' && a.type !== 'loe');
+  const noLogic = !!prog.logicUnavailable;
+  const linkedIn = new Set((prog.relationships || []).map(r => r.succ));
+  const hasPred = a => noLogic || linkedIn.has(a.key);
+  const lastFinish = work.reduce((m, a) => (a.finish && (!m || a.finish > m.finish) ? a : m), null);
+  const complCands = work.filter(a => isMilestone(a) && PATTERNS.completion.test(a.name) && !/section|key date|kd\d|phase|stage|partial|substantial|site works|construction complete|by others/i.test(a.name));
+  // Prefer an explicit "planned Completion" milestone, then any logic-driven Completion milestone, then any.
+  const complMs = complCands.find(a => /planned completion/i.test(a.name) && hasPred(a))
+    || complCands.filter(hasPred).sort((a, b) => (b.finish || '').localeCompare(a.finish || ''))[0]
+    || [...complCands].sort((a, b) => (b.finish || '').localeCompare(a.finish || ''))[0] || null;
+  const completionAct = complMs || lastFinish;
+  return { complCands, complMs, lastFinish, completionAct, plannedCompletion: completionAct?.finish || prog.projectFinish || null };
+}
+
 function analyse(prog, projectIn, meta = {}, accepted = null, docsIn = []) {
   // Contract documents fill gaps in the project information and add Scope and narrative evidence.
   const docs = prepare(projectIn, docsIn);
@@ -57,19 +73,11 @@ function analyse(prog, projectIn, meta = {}, accepted = null, docsIn = []) {
   const d = project.dates || {};
   const completionDate = d.currentCompletionDate || d.completionDate || null;
 
-  // Planned Completion: a Completion milestone (excluding sectional), else the latest finish.
-  const lastFinish = work.reduce((m, a) => (a.finish && (!m || a.finish > m.finish) ? a : m), null);
   const noLogic = !!prog.logicUnavailable; // e.g. a PDF: dates and float are known, links are not
   const hasPred = a => noLogic || !!prog.relationships.find(r => r.succ === a.key);
-  const complCands = work.filter(a => isMilestone(a) && PATTERNS.completion.test(a.name) && !/section|key date|kd\d|phase|stage|partial|substantial|site works|construction complete|by others/i.test(a.name));
-  // Prefer an explicit "planned Completion" milestone, then any logic-driven Completion milestone, then any.
-  const complMs = complCands.find(a => /planned completion/i.test(a.name) && hasPred(a))
-    || complCands.filter(hasPred).sort((a, b) => (b.finish || '').localeCompare(a.finish || ''))[0]
-    || complCands.sort((a, b) => (b.finish || '').localeCompare(a.finish || ''))[0] || null;
+  const { complCands, complMs, lastFinish, completionAct, plannedCompletion } = findCompletion(prog);
   // A milestone stating the contractual Completion Date (often unlinked, with a constraint).
   const contractComplMs = complCands.find(a => a !== complMs && /contract|completion date/i.test(a.name)) || null;
-  const completionAct = complMs || lastFinish;
-  const plannedCompletion = completionAct?.finish || prog.projectFinish || null;
 
   const metrics = [];
   const NA = 'Not available: logic links are not shown in a PDF.';
@@ -491,4 +499,4 @@ function analyse(prog, projectIn, meta = {}, accepted = null, docsIn = []) {
   };
 }
 
-module.exports = { analyse };
+module.exports = { analyse, findCompletion };

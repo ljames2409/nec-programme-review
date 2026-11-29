@@ -56,8 +56,37 @@ ol.actions li { margin-bottom: 6px; }
 .appendix { break-before: page; }
 .foot { margin-top: 26px; padding-top: 10px; border-top: 1px solid #e3e8ed; font-size: 8pt; color: #5b6671; }
 
+/* Plain summary first; detail folded away. */
+.paper h2 { border-bottom-width: 1px; }
+.lead { margin-top: 18px; }
+ul.short { margin: 0; padding-left: 18px; font-size: 10.5pt; }
+ul.short li { margin-bottom: 5px; }
+ol.reasons { margin: 0; padding-left: 20px; }
+ol.reasons li { margin-bottom: 10px; break-inside: avoid; }
+.todo { color: #1f3a52; margin-top: 2px; font-size: 9.5pt; }
+.todo::before { content: '→ '; color: #1670b0; }
+ul.comments { margin: 0; padding-left: 18px; }
+ul.comments li { margin-bottom: 6px; }
+.tiles.four { grid-template-columns: repeat(4, 1fr); }
+table.rt.check td { padding: 7px 7px; }
+table.rt.check td.st { width: 11%; }
+table.rt.check td:first-child { width: 42%; }
+table.rt.check td.small { color: #5b6671; }
+.detail { margin-top: 30px; }
+details.det { border: 1px solid #e3e8ed; border-radius: 7px; margin-bottom: 8px; }
+details.det > summary { cursor: pointer; padding: 9px 12px; font-weight: 650; list-style: none; display: flex; align-items: center; gap: 8px; }
+details.det > summary::-webkit-details-marker { display: none; }
+details.det > summary::before { content: '›'; color: #1670b0; font-size: 13pt; line-height: 1; transition: transform .15s; }
+details.det[open] > summary::before { transform: rotate(90deg); }
+details.det > .det-body { padding: 2px 12px 10px; }
+details.det section > h3:first-child { margin-top: 6px; }
 @media print {
+  details.det:not([open]) { display: none; }
+  details.det { border: 0; }
+  details.det > summary { padding: 0; font-size: 12pt; margin: 18px 0 6px; }
+  details.det > summary::before { content: none; }
+  .no-print { display: none; }
   .paper { width: auto; padding: 0; box-shadow: none; border-radius: 0; }
   .paper, .paper * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
-@media (max-width: 860px) { .paper { padding: 22px 18px; } .tiles { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 860px) { .paper { padding: 22px 18px; } .tiles, .tiles.four { grid-template-columns: repeat(2, 1fr); } }

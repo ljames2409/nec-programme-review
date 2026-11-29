@@ -50,7 +50,7 @@
     if (!r.ok) throw new Error(j.error || r.statusText);
     return j;
   }
-  const upload = (file, kind) => api('POST', `/api/projects/${S.p.id}/files?kind=${kind}&name=${encodeURIComponent(file.name)}`, file, true);
+  const upload = (file, kind, extra = '') => api('POST', `/api/projects/${S.p.id}/files?kind=${kind}&name=${encodeURIComponent(file.name)}${extra}`, file, true);
 
   let saveTimer;
   function save() {
@@ -75,7 +75,7 @@
     S.p.scope = S.p.scope || {};
     S.p.documents = S.p.documents || [];
     try { localStorage.setItem('pr.last', id); } catch { /* ignore */ }
-    if (!S.nr || S.nr.pid !== id) { S.nr = { pid: id, ...freshReview() }; S.cd = null; }
+    if (!S.nr || S.nr.pid !== id) { S.nr = { pid: id, ...freshReview() }; S.cd = null; S.upd = null; }
   }
   async function loadContractData() {
     try { S.cd = S.p.documents.length ? await api('GET', `/api/projects/${S.p.id}/contract-data`) : null; } catch { S.cd = null; }
@@ -90,7 +90,7 @@
     const rid = route();
     if (rid && S.p) return renderReview(rid);
     if (!S.p) { main.innerHTML = vWelcome(); bindDrops(); return; }
-    main.innerHTML = S.tab === 'project' ? vProject() : vReview();
+    main.innerHTML = S.tab === 'project' ? vProject() : S.upd ? vUpdate() : vReview();
     bindDrops();
   }
 
@@ -118,26 +118,43 @@
   }
 
   const fld = (label, control) => `<label class="fld"><span>${label}</span>${control}</label>`;
-  const fileRow = (f, action, i = '') => `<div class="file"><span class="ext">${esc(f.name.split('.').pop())}</span><span class="nm" title="${esc(f.name)}">${esc(f.name)}</span><span class="meta">${f.pagesCount != null ? `${f.pagesCount} pages` : size(f.size)}</span><button class="icon" data-action="${action}" data-i="${i}" title="Remove">✕</button></div>`;
+  const fileRow = (f, action, i = '') => `<div class="file"><span class="ext">${esc(f.name.split('.').pop())}</span><span class="nm" title="${esc(f.name)}">${esc(f.name)}</span><span class="meta">${f.pagesCount != null ? `${f.pagesCount} page${f.pagesCount === 1 ? '' : 's'}` : size(f.size)}</span><button class="icon" data-action="${action}" data-i="${i}" title="Remove">✕</button></div>`;
   const head = (icon, title, sub = '') => `<div class="ph"><span class="ic">${ICON[icon]}</span><div><h2>${title}</h2>${sub ? `<p>${sub}</p>` : ''}</div></div>`;
 
   const DOC_TYPES = ['Contract Data', 'Scope', 'Other'];
   const TYPE_LABEL = { first: 'First programme', revised: 'Revised programme', ce: 'CE quotation programme' };
 
   // What the submission is compared with: the Accepted Programme, the programme from an earlier review, or another file.
+  const nameOf = n => String(n || '').replace(/\.(pdfprog|prog)\.json$/i, '');
+  const accList = () => (S.p.acceptedHistory || (S.p.accepted ? [S.p.accepted] : [])).slice().sort((a, b) => (b.acceptedDate || '').localeCompare(a.acceptedDate || ''));
+  // The Accepted Programme current at a date (the latest accepted on or before it).
+  const acceptedAt = d => { const l = accList(); return (d && l.find(x => x.acceptedDate && x.acceptedDate <= d)) || null; };
+
   function vCompare() {
-    const p = S.p, nr = S.nr, c = nr.compare || { kind: 'none' };
-    const val = c.kind === 'review' ? `review:${c.id}` : c.kind;
+    const p = S.p, nr = S.nr, c = nr.compare || { kind: 'none' }, ce = nr.meta.type === 'ce';
+    const val = c.kind === 'review' || c.kind === 'update' || (c.kind === 'accepted' && c.id) ? `${c.kind}:${c.id}` : c.kind;
     const revs = p.reviews.filter(r => r.programme);
+    const accs = accList(), ups = (p.updates || []).slice().reverse();
     const opt = (v, l) => `<option value="${esc(v)}"${val === v ? ' selected' : ''}>${esc(l)}</option>`;
     const sel = `<select id="cmpSel">
       ${opt('none', 'Nothing (review this programme on its own)')}
-      ${p.accepted ? opt('accepted', `The Accepted Programme · ${p.accepted.name.replace(/\.(pdfprog|prog)\.json$/i, '')}`) : ''}
+      ${accs.length ? `<optgroup label="Accepted Programmes">
+        ${opt('accepted', ce ? 'The one current at the dividing date' : 'The current Accepted Programme')}
+        ${accs.map(x => opt(`accepted:${x.id}`, `Accepted ${fd(x.acceptedDate)} · ${nameOf(x.name)}`)).join('')}</optgroup>` : ''}
+      ${ups.length ? `<optgroup label="Programmes at a dividing date">${ups.map(u => opt(`update:${u.id}`, `At ${fd(u.dividingDate)}${u.ceRef ? ` (${u.ceRef})` : ''} · from the Supervisor's records`)).join('')}</optgroup>` : ''}
       ${revs.length ? `<optgroup label="Programme from an earlier review">${revs.map(r => opt(`review:${r.id}`, `${r.meta?.reference || r.programme.name} · ${fd(r.createdAt.slice(0, 10))}`)).join('')}</optgroup>` : ''}
       ${opt('file', 'Another programme file…')}
     </select>`;
-    const need = nr.meta.type === 'ce' ? 'A quotation programme is checked against the Accepted Programme current at the dividing date.'
+    const need = ce ? 'The Accepted Programme current at the dividing date.'
       : nr.meta.type === 'revised' ? 'Shows what has changed: dates, durations, logic, float and progress.' : 'Optional: compare with a draft or earlier issue.';
+    // Say which Accepted Programme "current at the dividing date" means.
+    let which = '';
+    if (ce && c.kind === 'accepted' && !c.id) {
+      const e = acceptedAt(nr.meta.dividingDate);
+      which = !nr.meta.dividingDate ? `<div class="hintline">${ICON.info} Enter the dividing date to pick the Accepted Programme current then.</div>`
+        : e ? `<div class="hintline">${ICON.check} Using ${esc(nameOf(e.name))}, accepted ${fd(e.acceptedDate)}.</div>`
+        : `<div class="warnline">${ICON.info} No Accepted Programme is dated on or before ${fd(nr.meta.dividingDate)}. Add it, with the date it was accepted.</div>`;
+    }
     let extra = '';
     if (c.kind === 'file') {
       extra = c.file ? fileRow(c.file, 'clear-cmp-file')
@@ -145,9 +162,9 @@
         : `<div class="drop slim" data-drop="compare">Drop the earlier programme · ${FORMATS}<input type="file" hidden accept=".xer,.xml,.mpp,.pdf"></div>`;
     }
     return `<div class="sub-title">Compare with <span class="faint">${need}</span></div>
-      <div class="cmp-row">${sel}<button class="btn small ghost" data-action="pick-accepted" title="Set the project's Accepted Programme from a file">${p.accepted ? 'Change Accepted Programme' : 'Add Accepted Programme'}</button>
-      <input type="file" id="acceptedFile" hidden accept=".xer,.xml,.mpp,.pdf"></div>${extra}
-      ${nr.meta.type === 'ce' && c.kind === 'none' ? `<div class="warnline">${ICON.info} Without the Accepted Programme the tool can't tell which changes the compensation event caused.</div>` : ''}`;
+      <div class="cmp-row">${sel}<button class="btn small ghost" data-action="pick-accepted" title="Add an Accepted Programme from a file">Add Accepted Programme</button>
+      <input type="file" id="acceptedFile" hidden accept=".xer,.xml,.mpp,.pdf"></div>${extra}${which}
+      ${ce && c.kind === 'none' ? `<div class="warnline">${ICON.info} Without the Accepted Programme the tool can't tell which changes the compensation event caused.</div>` : ''}`;
   }
   function defaultCompare(type) {
     const p = S.p;
@@ -169,8 +186,6 @@
   function vReview() {
     const p = S.p, nr = S.nr, t = terms();
     if (S.busy) return `<div class="narrow"><div class="panel center"><div class="spinner"></div><p>Checking the programme against the contract…</p></div></div>`;
-    const docs = p.documents;
-    const hasCD = docs.some(d => d.label === 'Contract Data'), hasScope = docs.some(d => d.label === 'Scope');
     const hist = p.reviews.map(r => `<button data-action="open-review" data-id="${r.id}">
       <span class="t">${esc(r.meta?.reference || r.programme?.name || 'Programme')}</span>
       <span class="pill ${r.verdict}">${esc(Report.verdictLabel(r))}</span>
@@ -199,6 +214,12 @@
             ${fld('Delay quoted (days)', `<input type="number" data-nr="quotedDelay" value="${esc(nr.meta.quotedDelay ?? '')}" placeholder="to planned Completion">`)}
           </div>
           <p class="hint">The dividing date is when the instruction was given, or when the event was notified. The quotation programme should be the Accepted Programme current at that date, altered only for this event.</p>
+          ${(() => {
+            const u = (p.updates || []).filter(x => x.dividingDate === nr.meta.dividingDate).pop();
+            return `<div class="upd-line">${u
+              ? `<span>${ICON.check} Programme at ${fd(u.dividingDate)} built from the Supervisor's records. Planned Completion ${fd(u.summary?.completionWas)} → ${fd(u.summary?.completionNow)}.</span><button class="btn small ghost" data-action="dl-update" data-id="${u.id}">Download</button><button class="btn small ghost" data-action="open-update">Rebuild</button>`
+              : `<span class="muted">Optional: update the Accepted Programme to the dividing date with the Supervisor's records.</span><button class="btn small" data-action="open-update">Add site diaries</button>`}</div>`;
+          })()}
         </div>` : ''}
         ${vCompare()}
         <div class="sub-title">Narrative or method statement <span class="faint">optional · read and checked</span></div>
@@ -208,19 +229,87 @@
         ${type === 'revised' ? fld('Compensation events implemented since the last acceptance', `<input data-nr="implementedCEs" value="${esc(nr.meta.implementedCEs)}" placeholder="Optional, e.g. CE-12, CE-15">`) : ''}
         <button class="btn primary big wide" data-action="run">Run review</button>`;
     }
-    const docChips = `<div class="chips">
-      <span class="chipx ${hasCD ? 'on' : ''}">${hasCD ? ICON.check : ICON.doc} Contract Data</span>
-      <span class="chipx ${hasScope ? 'on' : ''}">${hasScope ? ICON.check : ICON.doc} Scope</span>
-      ${docs.filter(d => d.label === 'Other').length ? `<span class="chipx on">${ICON.check} ${docs.filter(d => d.label === 'Other').length} other</span>` : ''}
-      <a href="#" class="link" data-action="tab" data-tab="project">${hasCD && hasScope ? 'Manage' : 'Add contract documents'}</a></div>`;
     return `<div class="narrow">
       <div class="pagehead"><div><h1>Review a ${esc(t.doc || 'programme')}</h1><p class="sub">${esc(p.name)} · ${esc(t.short || '')}${p.mainOption ? ` Option ${esc(p.mainOption)}` : ''}</p></div></div>
       <div class="panel stack hero-panel">
-        <div class="docs-line"><span class="muted">Reviewed against</span>${docChips}</div>
         ${form}
       </div>
       ${hist ? `<div class="section-title">Previous reviews</div><div class="panel history">${hist}</div>` : ''}
     </div>`;
+  }
+
+  // ---------- programme at the dividing date, from the Supervisor's records ----------
+  function vUpdate() {
+    const U = S.upd, nr = S.nr, dd = nr.meta.dividingDate;
+    const base = acceptedAt(dd);
+    const backBar = `<div class="pagehead"><div><h1>Programme at the dividing date</h1><p class="sub">${esc(S.p.name)}${nr.meta.ceRef ? ` · ${esc(nr.meta.ceRef)}` : ''}</p></div><button class="btn ghost" data-action="upd-close">← Back to the review</button></div>`;
+    if (U.busy) return `<div class="narrow">${backBar}<div class="panel center"><div class="spinner"></div><p>${esc(U.busy)}</p></div></div>`;
+
+    if (U.result) {
+      const s = U.result.update.summary;
+      return `<div class="narrow">${backBar}<div class="panel stack hero-panel">
+        <div class="result-big"><div><span class="k">Planned Completion</span><b>${fd(s.completionWas)} → ${fd(s.completionNow)}</b>
+          <span class="${s.movement > 0 ? 'neg' : 'muted'}">${s.movement == null ? '' : s.movement === 0 ? 'No change' : `${Math.abs(s.movement)} days ${s.movement > 0 ? 'later' : 'earlier'}`}</span></div></div>
+        <p class="muted">${s.fromRecords} activities updated from the Supervisor's records${s.asPlanned ? `, ${s.asPlanned} taken as progressed to plan` : ''}. The remaining work was rescheduled from ${fd(dd)} through the logic of the Accepted Programme.</p>
+        <div class="btnrow"><button class="btn primary" data-action="dl-update" data-id="${U.result.update.id}">Download for MS Project / P6</button><button class="btn" data-action="upd-use">Compare the quotation with it</button></div>
+        <p class="hint">The download is MS Project XML. It opens in MS Project and can be imported into P6. Activity IDs are kept in an "Activity ID" column.</p>
+      </div></div>`;
+    }
+
+    const recRows = U.records.map((r, i) => fileRow({ name: r.name, size: r.size, pagesCount: r.pages.length }, 'upd-del-rec', i)).join('');
+    const top = `<div class="panel stack">
+      <div class="grid two">
+        ${fld('Dividing date', `<input type="date" data-nr="dividingDate" value="${esc(dd || '')}">`)}
+        <div class="fld"><span>Accepted Programme current then</span><div class="static">${base ? `${esc(nameOf(base.name))} <span class="faint">accepted ${fd(base.acceptedDate)}</span>` : '<span class="neg">None on or before this date</span>'}</div></div>
+      </div>
+      ${base?.summary?.source === 'pdf' ? `<div class="warnline">${ICON.info} This Accepted Programme was read from a PDF, which has no logic links, so it can't be rescheduled. Add it as a P6 .xer or MS Project file.</div>` : ''}
+      <div class="sub-title">Supervisor's records up to the dividing date <span class="faint">daily site diaries · PDF or Word</span></div>
+      ${recRows ? `<div class="files">${recRows}</div>` : ''}
+      ${S.docBusy === 'Records' ? `<div class="drop slim busy"><span class="spinner sm"></span> ${esc(S.docMsg || 'Reading…')}</div>` : `<div class="drop ${recRows ? 'slim' : 'big'}" data-drop="records">${recRows ? '' : `<span class="drop-ic">${ICON.upload}</span>`}<b>${recRows ? 'Add more diaries' : 'Drop the site diaries here'}</b>${recRows ? '' : 'All of them up to the dividing date, in any order'}<input type="file" hidden multiple accept=".pdf,.docx,.txt"></div>`}
+      ${U.records.length && !U.scan ? `<button class="btn primary big wide" data-action="upd-scan"${!dd || !base ? ' disabled' : ''}>Find the progress</button>` : ''}
+    </div>`;
+    if (!U.scan) return `<div class="narrow">${backBar}${top}</div>`;
+
+    const sc = U.scan;
+    const evText = r => r.evidence.slice(0, 2).map(e => `<div class="ev"><b>${fd(e.date)}</b> ${esc(e.text.replace(/^[-–•\s]+/, ''))}</div>`).join('') + (r.evidenceCount > 2 ? `<div class="faint">and ${r.evidenceCount - 2} more</div>` : '');
+    const rows = sc.proposals.map((r, i) => `<tr class="${r.include ? '' : 'off'}">
+      <td><input type="checkbox" data-upd-inc="${i}" ${r.include ? 'checked' : ''}></td>
+      <td>${r.choices ? `<select data-upd-pick="${i}" class="pick"><option value="">Which ${esc(r.name)}?</option>${r.choices.map(c => `<option value="${esc(c.key)}"${c.key === r.key && r.picked ? ' selected' : ''}>${esc(c.code)} · ${esc(c.where)} · planned ${fd(c.plannedStart)}</option>`).join('')}</select>`
+        : `<b>${esc(r.code)}</b> ${esc(r.name)}<div class="faint">${esc(r.where || '')} · planned ${fd(r.plannedStart)} – ${fd(r.plannedFinish)}</div>`}
+        <div class="evcell">${evText(r)}</div></td>
+      <td><input type="date" data-upd-f="actualStart" data-i="${i}" value="${esc(r.actualStart || '')}" max="${esc(dd)}"></td>
+      <td><input type="date" data-upd-f="actualFinish" data-i="${i}" value="${esc(r.actualFinish || '')}" max="${esc(dd)}" title="Leave blank if still in progress">
+        ${r.actualFinish ? '' : `<div class="pctline"><input type="number" min="0" max="99" data-upd-f="pct" data-i="${i}" value="${esc(r.pct)}" class="pct">% done</div>`}</td></tr>`).join('');
+    const unrec = sc.unrecorded;
+    return `<div class="narrow wide">${backBar}${top}
+      <div class="panel stack">
+        <div class="ph"><span class="ic">${ICON.check}</span><div><h2>Progress found</h2><p>${sc.days} diary days read up to ${fd(dd)}${sc.later ? ` (${sc.later} later entries ignored)` : ''}${sc.undated ? `, ${sc.undated} pages without a date` : ''}. Tick what is right and correct any dates. Rows asking "which activity?" match several activities with the same name.</p></div></div>
+        ${sc.proposals.length ? `<div class="tablewrap"><table class="updt"><thead><tr><th></th><th>Activity and what the diaries say</th><th>Started</th><th>Finished</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="muted">No activities were recognised in the diaries. Check they are text (not scanned images) and cover the dates up to the dividing date.</p>'}
+        <div class="sub-title">Work planned to start by ${fd(dd)} with nothing in the diaries <span class="faint">${unrec.length} activities</span></div>
+        <div class="seg block"><button data-action="upd-asplanned" data-v="1" class="${U.asPlanned ? 'on' : ''}">Treat it as done to plan</button><button data-action="upd-asplanned" data-v="0" class="${U.asPlanned ? '' : 'on'}">Treat it as not started</button></div>
+        ${unrec.length ? `<details class="more"><summary>Show them</summary><div class="tablewrap"><table class="updt small"><tbody>${unrec.slice(0, 80).map(a => `<tr><td><b>${esc(a.code)}</b> ${esc(a.name)}</td><td>${fd(a.plannedStart)} – ${fd(a.plannedFinish)}</td></tr>`).join('')}</tbody></table></div></details>` : ''}
+        <button class="btn primary big wide" data-action="upd-build">Create the programme at ${fd(dd)}</button>
+      </div></div>`;
+  }
+
+  async function updScan() {
+    const U = S.upd;
+    U.busy = 'Reading the diaries and matching them to the programme…'; render();
+    try {
+      U.scan = await api('POST', `/api/projects/${S.p.id}/progress/scan`, { dividingDate: S.nr.meta.dividingDate, records: U.records.map(r => ({ name: r.name, pages: r.pages })) });
+    } catch (e) { toast(e.message); }
+    U.busy = null; render();
+  }
+  async function updBuild() {
+    const U = S.upd;
+    const updates = U.scan.proposals.filter(r => r.include && r.actualStart && (!r.choices || r.picked)).map(r => ({ key: r.key, actualStart: r.actualStart, actualFinish: r.actualFinish || null, pct: +r.pct || 0 }));
+    U.busy = 'Updating the programme and rescheduling the remaining work…'; render();
+    try {
+      const res = await api('POST', `/api/projects/${S.p.id}/progress/build`, { dividingDate: S.nr.meta.dividingDate, updates, asPlanned: U.asPlanned, ceRef: S.nr.meta.ceRef });
+      const nr = S.nr; Object.assign(S.p, res.project); S.nr = nr;
+      U.result = res;
+    } catch (e) { toast(e.message); }
+    U.busy = null; render();
   }
 
   function vProject() {
@@ -238,8 +327,13 @@
       <select class="doctype t-${x.label === 'Contract Data' ? 'cd' : x.label === 'Scope' ? 'scope' : 'other'}" data-doc-label="${x.id}" title="Change what this document is">${DOC_TYPES.map(l => `<option${x.label === l ? ' selected' : ''}>${l}</option>`).join('')}</select>
       <span class="meta">${x.pages ? `${x.pages} pp` : size(x.size)}</span><button class="icon" data-action="del-doc" data-id="${x.id}" title="Remove">✕</button></div>`;
     const acc = p.accepted;
-    const accRow = acc ? `<div class="file doc"><span class="ext">${esc(acc.name.replace(/\.(pdfprog|prog)\.json$/i, '').split('.').pop())}</span><span class="nm" title="${esc(acc.name)}">${esc(acc.name.replace(/\.(pdfprog|prog)\.json$/i, ''))}</span>
-      <span class="doctype t-prog">Accepted Programme</span><span class="meta">${acc.summary?.activities ? `${acc.summary.activities} activities` : ''}</span><button class="icon" data-action="del-accepted" title="Remove">✕</button></div>` : '';
+    const accRow = accList().map(x => `<div class="file doc"><span class="ext">${esc(nameOf(x.name).split('.').pop())}</span><span class="nm" title="${esc(nameOf(x.name))}">${esc(nameOf(x.name))}</span>
+      <span class="doctype t-prog">${x.id === acc?.id ? 'Accepted Programme' : 'Earlier accepted'}</span>
+      <input type="date" class="accdate" data-acc-date="${x.id}" value="${esc(x.acceptedDate || '')}" title="Date it was accepted">
+      <button class="icon" data-action="del-accepted" data-id="${x.id}" title="Remove">✕</button></div>`).join('')
+      + (p.updates || []).map(u => `<div class="file doc"><span class="ext">xml</span><span class="nm" title="${esc(u.name)}">At the dividing date ${fd(u.dividingDate)}${u.ceRef ? ` · ${esc(u.ceRef)}` : ''}</span>
+      <span class="doctype t-upd">From records</span><button class="btn small ghost" data-action="dl-update" data-id="${u.id}">Download</button>
+      <button class="icon" data-action="del-update" data-id="${u.id}" title="Remove">✕</button></div>`).join('');
     const drop = S.docBusy
       ? `<div class="drop big busy"><span class="spinner"></span><b>${esc(S.docMsg || 'Reading…')}</b></div>`
       : `<div class="drop ${docs.length || acc ? '' : 'big'}" data-drop="docs">${docs.length || acc ? '' : `<span class="drop-ic">${ICON.upload}</span>`}<b>${docs.length || acc ? 'Add more documents' : 'Drop everything you have'}</b>Contract Data, Scope, specification, the Accepted Programme · PDF, Word${WEB ? '' : ', .mpp'}, .xer or .xml<input type="file" hidden multiple accept=".pdf,.docx,.docm,.txt,.xer,.xml,.mpp"></div>`;
@@ -332,6 +426,18 @@
       return;
     }
     if (el.id === 'acceptedFile' && el.files[0]) return setAccepted(el.files[0]);
+    // The progress table on the dividing-date screen.
+    if (S.upd?.scan && (el.dataset.updInc || el.dataset.updPick || el.dataset.updF)) {
+      const rows = S.upd.scan.proposals;
+      if (el.dataset.updInc) rows[+el.dataset.updInc].include = el.checked;
+      if (el.dataset.updPick) {
+        const r = rows[+el.dataset.updPick], c = r.choices.find(x => x.key === el.value);
+        if (c) Object.assign(r, { key: c.key, code: c.code, where: c.where, plannedStart: c.plannedStart, plannedFinish: c.plannedFinish, picked: true, include: true });
+        else Object.assign(r, { picked: false, include: false });
+      }
+      if (el.dataset.updF) { const r = rows[+el.dataset.i]; r[el.dataset.updF] = el.value || null; if (el.dataset.updF === 'actualFinish') r.pct = el.value ? 100 : Math.min(r.pct, 95); }
+      return render();
+    }
     if (el.dataset.docLabel) {
       try {
         const np = await api('PUT', `/api/projects/${S.p.id}/documents/${el.dataset.docLabel}`, { label: el.value });
@@ -342,8 +448,8 @@
       return;
     }
     if (el.id === 'cmpSel') {
-      const v = el.value;
-      S.nr.compare = v.startsWith('review:') ? { kind: 'review', id: v.slice(7) } : { kind: v };
+      const [kind, cid] = el.value.split(':');
+      S.nr.compare = cid ? { kind, id: cid } : { kind };
       return render();
     }
     if (el.dataset.path) {
@@ -355,7 +461,11 @@
       if (['contract', 'secondary.x5'].includes(el.dataset.path)) render();
       return;
     }
-    if (el.dataset.nr) S.nr.meta[el.dataset.nr] = el.value;
+    if (el.dataset.nr) { S.nr.meta[el.dataset.nr] = el.value; if (el.dataset.nr === 'dividingDate') return render(); }
+    if (el.dataset.accDate) {
+      try { Object.assign(S.p, await api('PUT', `/api/projects/${S.p.id}/accepted/${el.dataset.accDate}`, { acceptedDate: el.value })); render(); } catch (e) { toast(e.message); }
+      return;
+    }
     if (el.dataset.nrCheck) S.nr.meta[el.dataset.nrCheck] = el.checked;
     if (el.type === 'file' && el.closest('[data-drop]') && el.files.length) handleDrop(el.closest('[data-drop]'), [...el.files]);
   });
@@ -392,6 +502,17 @@
       return render();
     }
     if (kind === 'docs') return addDocuments(files);
+    if (kind === 'records') {
+      S.docBusy = 'Records'; render();
+      try {
+        for (const [i, f] of files.entries()) {
+          S.docMsg = `Reading ${files.length > 1 ? `${i + 1} of ${files.length}: ` : ''}${f.name}`; render();
+          S.upd.records.push(await readDoc(f, 'Records'));
+        }
+      } catch (e) { toast(e.message); }
+      S.upd.scan = null; S.docBusy = null; render();
+      return;
+    }
     S.docBusy = 'Narrative'; S.docMsg = 'Reading…'; render();
     try { for (const f of files) S.nr.narratives.push(await readDoc(f, 'Narrative')); } catch (e) { toast(e.message); }
     S.docBusy = null; render();
@@ -422,9 +543,13 @@
         Object.assign(S.p, { ...np, added: undefined, applied: undefined });
       } catch (e) { problems.push(e.message); }
     }
-    if (programme && confirm(`"${programme.name}" looks like a programme.\n\nSave it as the Accepted Programme for this project? Later reviews will be compared with it.`)) {
-      S.docMsg = `Reading ${programme.name}`; render();
-      try { await saveAccepted(programme); added.programme = true; } catch (e) { problems.push(e.message); }
+    if (programme) {
+      S.docBusy = null; render();
+      const d = await askAcceptedDate(programme.name);
+      if (d) {
+        S.docBusy = 'docs'; S.docMsg = `Reading ${programme.name}`; render();
+        try { await saveAccepted(programme, d); added.programme = true; } catch (e) { problems.push(e.message); }
+      }
     }
     await loadContractData();
     S.docBusy = null; render();
@@ -432,15 +557,40 @@
     const msg = [parts.length && `Added ${parts.join(', ')}.`, added.programme && 'Accepted Programme saved.', applied.size && `Filled in: ${[...applied].join(', ')}.`, problems.length && problems.join(' ')].filter(Boolean).join(' ');
     if (msg) toast(msg);
   }
-  async function saveAccepted(file) {
-    await upload(await programmeFile(file, () => {}), 'accepted');
+  async function saveAccepted(file, acceptedDate) {
+    await upload(await programmeFile(file, () => {}), 'accepted', `&acceptedDate=${encodeURIComponent(acceptedDate || '')}`);
     const nr = S.nr; await openProject(S.p.id); S.nr = nr;
     if (S.nr.compare?.kind === 'none' && S.nr.meta.type !== 'first') S.nr.compare = { kind: 'accepted' };
   }
   async function setAccepted(file) {
+    const d = await askAcceptedDate(file.name);
+    if (!d) return render();
     toast('Saving the Accepted Programme…');
-    try { await saveAccepted(file); toast('Accepted Programme saved.'); } catch (e) { toast(e.message); }
+    try { await saveAccepted(file, d); toast('Accepted Programme saved.'); } catch (e) { toast(e.message); }
     render();
+  }
+  // The programme at the dividing date, as MS Project XML (opens in MS Project; imports into P6).
+  async function downloadUpdate(uid) {
+    try {
+      const { name, xml } = await api('GET', `/api/projects/${S.p.id}/updates/${uid}`);
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([xml], { type: 'application/xml' }));
+      a.download = name.replace(/[<>:"/\\|?*]/g, '_');
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    } catch (e) { toast(e.message); }
+  }
+
+  // When was it accepted? This decides which Accepted Programme applies at a compensation event's dividing date.
+  function askAcceptedDate(name) {
+    return new Promise(resolve => {
+      S.ask = resolve;
+      openModal(`<h2>Accepted Programme</h2>
+        <p class="muted" style="font-size:13.5px;margin:0 0 14px">${esc(nameOf(name))}</p>
+        ${fld('Date it was accepted', `<input type="date" id="ask-date" value="${today()}" autofocus>`)}
+        <p class="hint">Earlier Accepted Programmes are kept. For a compensation event, the one current at the dividing date is used.</p>
+        <div class="actions"><button class="btn ghost" data-action="ask-cancel">Cancel</button><button class="btn primary" data-action="ask-ok">Save</button></div>`);
+    });
   }
 
   const ACTIONS = {
@@ -457,9 +607,10 @@
     'clear-file': () => { S.nr.file = null; render(); },
     'clear-cmp-file': () => { S.nr.compare = { kind: 'file' }; render(); },
     'set-accepted': async () => {
-      if (!confirm('Make the programme from this review the Accepted Programme for this project? Later reviews will compare with it.')) return;
+      const d = await askAcceptedDate(S.review.programme.name);
+      if (!d) return;
       try {
-        await api('POST', `/api/projects/${S.p.id}/accepted`, { reviewId: S.review.id });
+        await api('POST', `/api/projects/${S.p.id}/accepted`, { reviewId: S.review.id, acceptedDate: d });
         const nr = S.nr; await openProject(S.p.id); S.nr = nr;
         if (S.nr.compare?.kind !== 'file') S.nr.compare = defaultCompare(S.nr.meta.type);
         renderReview(S.review.id); toast('Set as the Accepted Programme.');
@@ -469,12 +620,26 @@
     'pick-accepted': () => document.getElementById('acceptedFile').click(),
     'add-row': el => { (S.p.dates[el.dataset.key] = S.p.dates[el.dataset.key] || []).push({ ref: '', description: '', date: null }); save(); render(); },
     'del-row': el => { S.p.dates[el.dataset.key].splice(+el.dataset.i, 1); save(); render(); },
-    'del-accepted': async () => {
-      if (!confirm('Remove the Accepted Programme from this project?')) return;
-      await api('DELETE', `/api/projects/${S.p.id}/accepted`); S.p.accepted = null;
-      if (S.nr?.compare?.kind === 'accepted') S.nr.compare = defaultCompare(S.nr.meta.type);
+    'del-accepted': async el => {
+      if (!confirm('Remove this Accepted Programme from the project?')) return;
+      Object.assign(S.p, await api('DELETE', `/api/projects/${S.p.id}/accepted/${el.dataset.id || ''}`));
+      if (S.nr?.compare?.kind === 'accepted' && (S.nr.compare.id === el.dataset.id || !S.p.accepted)) S.nr.compare = defaultCompare(S.nr.meta.type);
       render();
     },
+    'del-update': async el => {
+      if (!confirm('Remove this programme at the dividing date?')) return;
+      Object.assign(S.p, await api('DELETE', `/api/projects/${S.p.id}/updates/${el.dataset.id}`));
+      if (S.nr?.compare?.id === el.dataset.id) S.nr.compare = defaultCompare(S.nr.meta.type);
+      render();
+    },
+    'dl-update': el => downloadUpdate(el.dataset.id),
+    'open-update': () => { S.upd = { records: [], scan: null, asPlanned: true, result: null }; window.scrollTo(0, 0); render(); },
+    'upd-close': () => { S.upd = null; render(); },
+    'upd-del-rec': el => { S.upd.records.splice(+el.dataset.i, 1); S.upd.scan = null; render(); },
+    'upd-scan': () => updScan(),
+    'upd-build': () => updBuild(),
+    'upd-asplanned': el => { S.upd.asPlanned = el.dataset.v === '1'; render(); },
+    'upd-use': () => { S.nr.compare = { kind: 'update', id: S.upd.result.update.id }; S.upd = null; render(); toast('The quotation will be compared with the programme at the dividing date.'); },
     'del-doc': async el => {
       const np = await api('DELETE', `/api/projects/${S.p.id}/documents/${el.dataset.id}`);
       S.p.documents = np.documents || []; await loadContractData(); render();
@@ -534,7 +699,7 @@
   // ---------- modal ----------
   const modal = document.getElementById('modal');
   function openModal(html) { modal.innerHTML = `<div class="card" role="dialog" aria-modal="true">${html}</div>`; modal.hidden = false; modal.querySelector('[autofocus]')?.focus(); }
-  function closeModal() { modal.hidden = true; modal.innerHTML = ''; }
+  function closeModal() { modal.hidden = true; modal.innerHTML = ''; if (S.ask) { const r = S.ask; S.ask = null; r(null); } }
   modal.addEventListener('mousedown', e => { if (e.target === modal) closeModal(); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && !modal.hidden) closeModal(); if (e.key === 'Enter' && !modal.hidden && e.target.id === 'np-name') MODAL.create(); });
   function newProjectModal() {
@@ -546,6 +711,8 @@
   }
   const MODAL = {
     close: () => closeModal(),
+    'ask-ok': () => { const v = document.getElementById('ask-date')?.value || today(); const r = S.ask; S.ask = null; closeModal(); r?.(v); },
+    'ask-cancel': () => closeModal(),
     create: async () => {
       const name = document.getElementById('np-name').value.trim();
       if (!name) return toast('Enter a project name.');

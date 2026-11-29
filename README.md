@@ -70,6 +70,22 @@ For a **CE quotation programme** (clause 62.2), the report instead checks:
 
 The recommendation is either that the programme supports the quotation, or that a revised quotation should be instructed with reasons (clauses 62.3 and 62.4). General programme points become comments for the next revised programme, not reasons to reject the quotation.
 
+### Accepted Programmes over time
+Every Accepted Programme is kept with the date it was accepted. A revised programme is compared with the current one by default. A CE quotation is compared with the one current at the dividing date. Any other can be chosen in "Compare with".
+
+### Programme at the dividing date (from the Supervisor's records)
+For a CE quotation, click **Add site diaries**:
+1. Drop the daily site diaries up to the dividing date (text PDFs or Word; scanned images can't be read).
+2. The tool matches each diary line to the activities of the Accepted Programme current at the dividing date. It uses the activity names, and the location (WBS) to tell apart activities with the same name.
+3. Check the list and tick what is right. Correct any dates or "% done". Where a line fits several activities, choose which.
+4. Work planned before the dividing date with nothing in the diaries can be treated as done to plan, or as not started.
+5. **Create the programme**: actual progress is applied and the remaining work is rescheduled from the dividing date through the programme's logic and calendars, as P6 does.
+
+Download the result as MS Project XML (opens in MS Project, imports into P6), or use it in "Compare with". The rescheduler reproduces P6's own dates on Bath Road, Farnham Road and Cardiff programmes (over 99.8% of activities identical).
+
+### The report
+The report opens with the verdict, a few plain sentences, the reasons (each with what to do), key numbers, the contract checklist and the draft response. The detail (schedule checks, critical path, changes, contract dates, documents, all findings) is in folded sections at the end. Sections you open are included when you save as PDF.
+
 Use **Save as PDF** to print it, or **Copy response** to paste it into CEMAR.
 
 Projects and reviews are saved in a `data` folder next to the .exe.
@@ -87,6 +103,10 @@ npm run build:web   # web: builds ./site (try it with: node scripts/serve-web.js
 ## Code layout
 - `src/parsers/`: readers for P6 .xer, MS Project XML and PDF programmes (`pdfprog.js` rebuilds the activity table from the PDF text positions; `convert.js` turns .mpp into XML through MS Project)
 - `src/analysis.js`: schedule checks, contract date checks, comparison with an earlier programme, clause 62.2 checks and findings
+- `src/schedule.js`: critical path scheduler (forward and backward pass with P6 calendars, constraints and retained logic)
+- `src/progress.js`: reads site diaries into progress and updates a programme to the dividing date
+- `src/export/mspdi.js`: writes MS Project XML
+- `src/accepted.js`: the project's Accepted Programmes over time
 - `src/contracts.js`: what each NEC contract requires of a programme (clauses paraphrased)
 - `src/server.js`, `src/store.js`, `src/main.js`: the local server and storage, and the .exe entry point
 - `public/`: the app (`app.js`) and the report (`report.js`), shared by both versions

@@ -21,6 +21,42 @@ const LINK = { 0: 'FF', 1: 'FS', 2: 'SF', 3: 'SS' };
 const CONSTRAINT = { 0: null, 1: 'As late as possible', 2: 'Must start on', 3: 'Must finish on', 4: 'Start no earlier than', 5: 'Start no later than', 6: 'Finish no earlier than', 7: 'Finish no later than' };
 const HARD = new Set([2, 3, 5, 7]);
 
+// The project calendar: working weekdays (DayType 1 = Sunday), start of the working day, and exception days.
+function projectCalendar(xml, head, hpd) {
+  const uid = tag(head, 'CalendarUID');
+  const cals = blocks(xml.split('<Calendars>')[1]?.split('</Calendars>')[0] || '', 'Calendar');
+  const byUid = Object.fromEntries(cals.map(c => [tag(own(c, 'WeekDays', 'Exceptions', 'WorkWeeks'), 'UID'), c]));
+  const read = (c, depth = 0) => {
+    const out = { workDays: null, holidays: [], workingExceptions: [], startHour: null };
+    if (!c) return out;
+    const base = depth < 3 ? read(byUid[tag(own(c, 'WeekDays', 'Exceptions', 'WorkWeeks'), 'BaseCalendarUID')], depth + 1) : out;
+    const wd = base.workDays ? [...base.workDays] : [false, true, true, true, true, true, false];
+    const days = (d, from, to, working) => {
+      for (let t = Date.parse(from.slice(0, 10)), e = Date.parse(to.slice(0, 10)); t <= e && t - Date.parse(from.slice(0, 10)) < 400 * 864e5; t += 864e5) {
+        (working ? out.workingExceptions : out.holidays).push(new Date(t).toISOString().slice(0, 10));
+      }
+    };
+    for (const w of blocks(c.split('<WeekDays>')[1]?.split('</WeekDays>')[0] || '', 'WeekDay')) {
+      const type = +tag(w, 'DayType'), working = tag(w, 'DayWorking') === '1';
+      if (type >= 1 && type <= 7) wd[type - 1] = working;
+      else if (type === 0) { const tp = tag(w, 'FromDate') && w; if (tp) days(0, tag(w, 'FromDate'), tag(w, 'ToDate') || tag(w, 'FromDate'), working); }
+      const ft = tag(w, 'FromTime');
+      if (working && ft && out.startHour == null) out.startHour = +ft.slice(0, 2) + +ft.slice(3, 5) / 60;
+    }
+    for (const x of blocks(c.split('<Exceptions>')[1]?.split('</Exceptions>')[0] || '', 'Exception')) {
+      const f = tag(x, 'FromDate'), t = tag(x, 'ToDate');
+      if (f) days(0, f, t || f, tag(x, 'DayWorking') === '1');
+    }
+    out.workDays = wd;
+    out.holidays = [...new Set([...base.holidays.filter(d => !out.workingExceptions.includes(d)), ...out.holidays])];
+    out.workingExceptions = [...new Set([...base.workingExceptions.filter(d => !out.holidays.includes(d)), ...out.workingExceptions])];
+    out.startHour = out.startHour ?? base.startHour;
+    return out;
+  };
+  const r = read(byUid[uid] || cals[0]);
+  return { id: 'project', name: 'Project calendar', hoursPerDay: hpd, startHour: r.startHour ?? 8, workDays: r.workDays, holidays: r.holidays, workingExceptions: r.workingExceptions };
+}
+
 function parseMspXml(buf) {
   const xml = new TextDecoder('utf-8').decode(buf);
   if (!/<Project[\s>]/.test(xml) || !/schemas\.microsoft\.com\/project/.test(xml)) throw new Error('This XML file is not a Microsoft Project XML export.');
@@ -43,6 +79,8 @@ function parseMspXml(buf) {
     (taskRes[t] = taskRes[t] || []).push(resName[r] || 'Resource');
   }
 
+  const attrDefs = blocks(head.split('<ExtendedAttributes>')[1]?.split('</ExtendedAttributes>')[0] || '', 'ExtendedAttribute');
+  const idField = tag(attrDefs.find(x => /^(activity id|task code|id)$/i.test(tag(x, 'Alias') || '')) || '', 'FieldID');
   const tasksXml = xml.split('<Tasks>')[1]?.split('</Tasks>')[0] || '';
   const activities = [];
   const byUid = {};
@@ -52,6 +90,8 @@ function parseMspXml(buf) {
     const t = own(tb, 'PredecessorLink', 'Baseline', 'ExtendedAttribute', 'TimephasedData');
     const uid = tag(t, 'UID');
     const level = parseInt(tag(t, 'OutlineLevel') || '1', 10);
+    // An "Activity ID" stored in a custom text field (as this tool exports) takes priority over the WBS code.
+    const idAttr = idField ? blocks(tb, 'ExtendedAttribute').find(x => tag(x, 'FieldID') === idField) : null;
     const name = tag(t, 'Name') || '';
     if (tag(t, 'IsNull') === '1' || uid === '0') continue;
     outline.length = Math.max(0, level - 1);
@@ -67,7 +107,7 @@ function parseMspXml(buf) {
     const base = blocks(tb, 'Baseline').find(b => tag(b, 'Number') === '0');
     const a = {
       key: uid,
-      code: tag(t, 'WBS') || tag(t, 'ID') || uid,
+      code: (idAttr && tag(idAttr, 'Value')) || tag(t, 'WBS') || tag(t, 'ID') || uid,
       name,
       wbs: outline.filter(Boolean).join(' / '),
       type: milestone ? 'milestone_finish' : 'task',
@@ -86,7 +126,7 @@ function parseMspXml(buf) {
       constraint: CONSTRAINT[ct] ? { type: CONSTRAINT[ct], date: isoDate(tag(t, 'ConstraintDate')), hard: HARD.has(ct) } : null,
       constraint2: null,
       pct: pctC,
-      calendar: '',
+      calendar: 'Project calendar',
       resources: taskRes[uid] || []
     };
     activities.push(a);
@@ -110,7 +150,7 @@ function parseMspXml(buf) {
     projectStart: isoDate(tag(head, 'StartDate')),
     projectFinish: isoDate(tag(head, 'FinishDate')),
     summaryLinks,
-    calendars: [{ name: 'Project calendar', hoursPerDay: hpd }],
+    calendars: [projectCalendar(xml, head, hpd)],
     activities,
     relationships,
     warnings

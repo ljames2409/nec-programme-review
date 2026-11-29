@@ -9,7 +9,7 @@
   const fd = d => { if (!d || !/^\d{4}-\d{2}-\d{2}/.test(d)) return d ? esc(d) : '–'; return iso(d); };
   const plain = d => (d && /^\d{4}-\d{2}-\d{2}/.test(d) ? iso(d) : d || '–');
   const paras = s => esc(s || '').split(/\n\s*\n/).map(p => `<p>${p.replace(/\n/g, '<br>')}</p>`).join('');
-  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  const plural = (n, w, many) => `${n} ${n === 1 ? w : many || `${w}s`}`;
 
   const VERDICT = {
     accept: { label: 'Accept', cls: 'v-accept' },
@@ -104,143 +104,114 @@
     return items.map(i => ({ item: i, status: st[i.id]?.[0] || 'cannot_verify', comment: st[i.id]?.[1] || '' }));
   }
 
-  function summary(r, reasons) {
-    const a = r.analysis, s = a.stats, t = r.contract.terms, c = a.comparison;
-    const out = [], ce = a.ce, cc = r.contract.clauses.ce || {};
-    const as = r.meta.type === 'revised' ? `a revised ${t.doc} under clause ${r.contract.clauses.revised}`
-      : isCE(r) ? `the ${t.doc} with the quotation for ${ceRef(r)} under clause ${cc.quote || '62.2'}${ce?.dividingDate ? ` (dividing date ${plain(ce.dividingDate)})` : ''}`
-      : `the first ${t.doc} for acceptance under clause ${r.contract.clauses.first}`;
-    const pdf = a.logicAvailable === false;
-    out.push(`${r.project.contractor || `The ${t.submitter}`} submitted ${r.meta.reference || r.programme.name}${r.meta.revision ? ` revision ${r.meta.revision}` : ''}${r.meta.submittedDate ? ` on ${plain(r.meta.submittedDate)}` : ''} as ${as}. ${pdf ? `It was submitted as a PDF; ${s.activities} activities were read from the printed table${s.dataDate ? `, with a data date of ${plain(s.dataDate)}` : ''}. A PDF does not contain the logic links, so the sequence and critical path could only be checked from the dates and float shown.` : `It contains ${s.activities} activities and ${s.relationships} relationships${s.dataDate ? `, with a data date of ${plain(s.dataDate)}` : ''}.`}`);
-    let p2 = s.plannedCompletion ? `Planned Completion is ${plain(s.plannedCompletion)}` : 'No planned Completion is shown';
-    if (s.terminalFloat != null) p2 += s.terminalFloat >= 0 ? `, ${s.terminalFloat} days before the Completion Date of ${plain(s.completionDate)}.` : `, ${-s.terminalFloat} days after the Completion Date of ${plain(s.completionDate)}.`;
-    else p2 += '.';
-    const cp = a.metrics.find(m => m.id === 'criticalPath');
-    if (!pdf) p2 += cp.pass ? ` A continuous critical path of ${a.criticalPath.length} activities runs to planned Completion.` : ' No continuous critical path to Completion could be traced.';
-    out.push(p2);
+  // The few plain sentences at the top of the report.
+  function points(r, reasons) {
+    const a = r.analysis, s = a.stats, t = r.contract.terms, c = a.comparison, ce = a.ce, cc = r.contract.clauses.ce || {};
+    const out = [];
+    const what = r.meta.type === 'revised' ? `Revised ${t.doc}` : isCE(r) ? `${t.doc[0].toUpperCase() + t.doc.slice(1)} for the ${ceRef(r)} quotation` : `First ${t.doc}`;
+    out.push(`${what}: ${r.meta.reference || r.programme.name}, ${s.activities} activities${s.dataDate ? `, data date ${plain(s.dataDate)}` : ''}.${a.logicAvailable === false ? ' Read from a PDF, so the logic could not be checked.' : ''}`);
+    if (s.plannedCompletion) {
+      out.push(`Planned Completion is ${plain(s.plannedCompletion)}${s.terminalFloat == null ? '.' : s.terminalFloat >= 0 ? `, ${plural(s.terminalFloat, 'day')} before the Completion Date (${plain(s.completionDate)}).` : `, ${plural(-s.terminalFloat, 'day')} after the Completion Date (${plain(s.completionDate)}).`}`);
+    } else out.push('No planned Completion is shown.');
     if (isCE(r) && ce?.hasBaseline) {
-      out.push(`Against ${cmpName(c)}, ${ce.activities.length ? `${plural(ce.activities.length, 'activity')} for the event ${ce.activities.length === 1 ? 'is' : 'are'} shown` : 'no activities for the event are shown'} and planned Completion ${ce.delay ? `moves ${Math.abs(ce.delay)} days ${ce.delay > 0 ? 'later' : 'earlier'}` : 'does not move'}${ce.quotedDelay != null ? `; the quotation claims ${ce.quotedDelay} days` : ''}. Under clause ${cc.delay || '63.5'} the delay to the Completion Date is assessed as the length of time planned Completion is later than planned Completion on the Accepted Programme current at the dividing date.`);
+      out.push(`The event adds ${plural(ce.activities.length, 'activity', 'activities')} and moves planned Completion ${ce.delay ? `${plural(Math.abs(ce.delay), 'day')} ${ce.delay > 0 ? 'later' : 'earlier'}` : 'by 0 days'}${ce.quotedDelay != null ? `; the quotation says ${plural(ce.quotedDelay, 'day')}` : ''}.`);
     } else if (c) {
-      out.push(`Compared with ${cmpName(c)}, planned Completion has ${c.completionMovement ? `moved ${Math.abs(c.completionMovement)} days ${c.completionMovement > 0 ? 'later' : 'earlier'}` : 'not moved'}; ${c.added} activities were added, ${c.removed} removed${c.logicAdded != null ? `, ${c.logicAdded + c.logicRemoved} links changed` : ''} and ${c.movedCount} incomplete activities have different finish dates.${c.bei != null ? ` ${c.finished} of the ${c.plannedToFinish} activities due by the data date have finished.` : ''}`);
+      out.push(`Since ${cmpName(c)}: planned Completion ${c.completionMovement ? `${plural(Math.abs(c.completionMovement), 'day')} ${c.completionMovement > 0 ? 'later' : 'earlier'}` : 'unchanged'}, ${c.added} activities added, ${c.removed} removed.${c.bei != null ? ` ${c.finished} of ${c.plannedToFinish} activities due by now are finished.` : ''}`);
     }
     const counted = a.metrics.filter(m => m.threshold !== 'Informative' && m.pass != null);
-    const failed = counted.filter(m => m.pass === false);
-    out.push(`${counted.length - failed.length} of the ${counted.length} schedule checks that could be run pass${failed.length ? `; ${failed.map(m => m.label.toLowerCase()).join(', ')} ${failed.length === 1 ? 'does' : 'do'} not` : ''}.`);
-    if (isCE(r)) {
-      if (reasons.length) out.push(`The ${t.doc} does not support the quotation: ${reasons.slice(0, 3).map(x => x.title.toLowerCase()).join('; ')}. The ${t.acceptor} can instruct a revised quotation under clause ${cc.reply || '62.3'}, explaining the reasons (clause ${cc.revise || '62.4'}).`);
-      else out.push(`The ${t.doc} supports the time effect in the quotation${a.findings.some(f => f.severity === 'minor') ? ', with comments' : ''}. General programme points are noted as comments; they are matters for the next revised ${t.doc} rather than reasons to reject the quotation.`);
-    } else if (reasons.length) {
-      const groups = [...new Set(reasons.map(x => GROUND[x.ground]))];
-      out.push(`There ${reasons.length === 1 ? 'is one reason' : `are ${reasons.length} reasons`} under clause ${r.contract.clauses.reply} for not accepting the ${t.doc} (${groups.join('; ').toLowerCase()}). The most significant ${reasons.length === 1 ? 'is' : 'are'}: ${reasons.slice(0, 3).map(x => x.title.toLowerCase()).join('; ')}.`);
-    } else {
-      const minors = a.findings.filter(f => f.severity === 'minor').length;
-      out.push(`No grounds for non-acceptance under clause ${r.contract.clauses.reply} were found${minors ? `, but there are ${plural(minors, 'comment')} for the ${t.submitter} to address in the next revision` : ''}.`);
-    }
-    return out.join('\n\n');
+    out.push(`${counted.filter(m => m.pass).length} of ${counted.length} schedule checks pass.`);
+    return out;
   }
+  const firstSentence = s => { const m = String(s || '').match(/^.*?[.!?](?=\s|$)/); return m ? m[0] : String(s || ''); };
 
   function render(r) {
     const a = r.analysis, t = r.contract.terms, doc = t.doc, s = a.stats;
     const verdict = verdictOf(r);
     const reasons = a.findings.filter(f => f.ground && (f.severity === 'critical' || f.severity === 'major'));
+    const comments = a.findings.filter(f => f.severity !== 'observation' && !reasons.includes(f));
     const ce = a.ce, cc = r.contract.clauses.ce || {};
-    let n = 0;
-    const H = title => `<h2><span class="num">${++n}</span>${esc(title)}</h2>`;
-    let h = '';
+    const H = title => `<h2>${esc(title)}</h2>`;
+    const none = () => '';
+    const det = (title, body, open = false) => (body ? `<details class="det"${open ? ' open' : ''}><summary>${esc(title)}</summary><div class="det-body">${body}</div></details>` : '');
     const Doc = doc[0].toUpperCase() + doc.slice(1);
+    let h = '';
 
+    // 1. What this is.
     h += `<header class="cover">
-      <div class="kicker">${r.meta.type === 'revised' ? `Revised ${doc} · clause ${r.contract.clauses.revised}` : isCE(r) ? `Compensation event quotation · clause ${esc(cc.quote || '62.2')}` : `First ${doc} · clause ${r.contract.clauses.first}`}${a.logicAvailable === false ? ' · read from PDF' : ''}</div>
-      <h1>${isCE(r) ? `Quotation ${esc(Doc)} Review` : `${esc(Doc)} Acceptance Review`}</h1>
+      <div class="kicker">${r.meta.type === 'revised' ? `Revised ${doc} · clause ${r.contract.clauses.revised}` : isCE(r) ? `Compensation event quotation · clause ${esc(cc.quote || '62.2')}` : `First ${doc} · clause ${r.contract.clauses.first}`}</div>
+      <h1>${isCE(r) ? `Quotation ${esc(Doc)} Review` : `${esc(Doc)} Review`}</h1>
       <div class="proj">${esc(r.project.ref ? `${r.project.ref} ` : '')}${esc(r.project.name)}</div>
       <table class="facts">
-        <tr><td>Client</td><td>${esc(r.project.client || '–')}</td><td>Contract</td><td>${esc(r.contract.short)}${r.project.mainOption ? ` Option ${esc(r.project.mainOption)}` : ''}</td></tr>
-        <tr><td>${esc(t.submitter)}</td><td>${esc(r.project.contractor || '–')}</td><td>${esc(t.acceptor)}</td><td>${esc(r.project.acceptorName || '–')}</td></tr>
-        <tr><td>Submission</td><td>${esc(r.meta.reference || r.programme.name)}${r.meta.revision ? ` rev ${esc(r.meta.revision)}` : ''}</td><td>Submitted</td><td>${fd(r.meta.submittedDate)}</td></tr>
-        <tr><td>File</td><td>${esc(r.programme.name)}</td><td>Data date</td><td>${fd(r.programme.dataDate)}</td></tr>
-        ${isCE(r) ? `<tr><td>Compensation event</td><td>${esc(ceRef(r))}</td><td>Dividing date</td><td>${fd(ce?.dividingDate)}</td></tr>` : ''}
-        ${r.compare || a.comparison ? `<tr><td>Compared with</td><td colspan="3">${esc(r.compare?.name || a.comparison?.acceptedName || '')}${r.compare?.kind === 'accepted' ? ` (${esc(t.accepted)})` : ''}${a.comparison?.acceptedDataDate ? `, data date ${fd(a.comparison.acceptedDataDate)}` : ''}</td></tr>` : ''}
+        <tr><td>Submission</td><td>${esc(r.meta.reference || r.programme.name)}${r.meta.submittedDate ? `, received ${fd(r.meta.submittedDate)}` : ''}</td><td>Contract</td><td>${esc(r.contract.short)}${r.project.mainOption ? ` Option ${esc(r.project.mainOption)}` : ''}</td></tr>
+        ${isCE(r) ? `<tr><td>Event</td><td>${esc(ceRef(r))}</td><td>Dividing date</td><td>${fd(ce?.dividingDate)}</td></tr>` : ''}
+        ${a.comparison ? `<tr><td>Compared with</td><td colspan="3">${esc(cmpName(a.comparison).replace(/^the /, 'The '))}</td></tr>` : ''}
         <tr><td>Reviewed</td><td>${fd(r.createdAt.slice(0, 10))}</td><td>Reply due</td><td>${r.meta.submittedDate ? fd(addDays(r.meta.submittedDate, 14)) : '–'}</td></tr>
       </table>
     </header>`;
 
-    h += `<section>${H('Recommendation')}
-      <div class="verdict ${verdict.cls}"><div class="vl">${verdict.label}</div><div class="vh">${esc(headline(r, reasons))}</div></div>
-      ${paras(summary(r, reasons))}
-      ${reasons.length ? `<h3>${isCE(r) ? `Reasons the ${esc(doc)} does not support the quotation` : `Reasons for not accepting (clause ${esc(r.contract.clauses.reply)})`}</h3>
-        <table class="rt"><thead><tr><th style="width:26%">Ground</th><th>Reason</th></tr></thead><tbody>
-        ${reasons.map(x => `<tr><td><b>${esc(GROUND[x.ground])}</b></td><td><b>${esc(x.title)}</b><br>${esc(x.detail)}</td></tr>`).join('')}
-        </tbody></table>` : ''}
-    </section>`;
+    // 2. The answer, in a few lines.
+    h += `<section class="lead"><div class="verdict ${verdict.cls}"><div class="vl">${verdict.label}</div><div class="vh">${esc(headline(r, reasons))}</div></div>
+      <ul class="short">${points(r, reasons).map(x => `<li>${esc(x)}</li>`).join('')}</ul></section>`;
 
-    h += `<section>${H('At a glance')}<div class="tiles">
-      ${tile('Planned Completion', fd(s.plannedCompletion), s.completionActivity ? s.completionActivity.code : '')}
-      ${tile('Completion Date', fd(s.completionDate), r.project.dates?.currentCompletionDate ? 'current' : 'Contract Data')}
-      ${tile('Terminal float', s.terminalFloat == null ? '–' : `${s.terminalFloat} days`, s.terminalFloat < 0 ? 'planned late' : '', s.terminalFloat < 0 ? 'bad' : '')}
-      ${tile('Activities', s.activities, `${s.complete} complete · ${s.inProgress} in progress`)}
-      ${a.logicAvailable === false ? tile('Source', 'PDF', 'no logic links') : tile('Relationships', s.relationships, '')}
-      ${tile('Critical activities', s.critical, 'float of zero or less')}
+    // 3. Why, and what to do.
+    if (reasons.length) {
+      h += `<section>${H(isCE(r) ? 'Why it does not support the quotation' : `Reasons not to accept (clause ${r.contract.clauses.reply})`)}
+        <ol class="reasons">${reasons.map(x => `<li><b>${esc(x.title)}.</b> ${esc(firstSentence(x.detail))}${x.recommendation ? `<div class="todo">To fix: ${esc(x.recommendation)}</div>` : ''}</li>`).join('')}</ol></section>`;
+    }
+    if (comments.length) {
+      const shown = comments.slice(0, 8);
+      h += `<section>${H(reasons.length ? 'Also to address' : 'Comments')}
+        <ul class="comments">${shown.map(x => `<li><b>${esc(x.title)}.</b> ${esc(x.recommendation || firstSentence(x.detail))}</li>`).join('')}</ul>
+        ${comments.length > shown.length ? `<p class="small">${comments.length - shown.length} more in the detail below.</p>` : ''}</section>`;
+    }
+
+    // 4. Key numbers.
+    const cp = a.metrics.find(m => m.id === 'criticalPath');
+    const counted = a.metrics.filter(m => m.threshold !== 'Informative' && m.pass != null);
+    const c = a.comparison;
+    h += `<section>${H('Key numbers')}<div class="tiles four">
+      ${tile('Planned Completion', fd(s.plannedCompletion), s.completionDate ? `Completion Date ${plain(s.completionDate)}` : '')}
+      ${tile('Float to Completion', s.terminalFloat == null ? '–' : `${s.terminalFloat} days`, s.terminalFloat < 0 ? 'planned late' : s.terminalFloat == null ? '' : 'ahead of the Completion Date', s.terminalFloat < 0 ? 'bad' : '')}
+      ${isCE(r) && ce ? tile('Delay shown', ce.delay == null ? '–' : `${ce.delay} days`, ce.quotedDelay == null ? 'to planned Completion' : `quotation says ${ce.quotedDelay}`, ce.quotedDelay != null && ce.delay != null && Math.abs(ce.quotedDelay - ce.delay) > 1 ? 'bad' : '')
+        : c ? tile('Completion moved', c.completionMovement == null ? '–' : `${c.completionMovement > 0 ? '+' : ''}${c.completionMovement} days`, `since ${cmpName(c).replace(/ \(.*$/, '')}`, c.completionMovement > 0 ? 'bad' : '')
+        : tile('Critical path', a.logicAvailable === false ? 'Not shown' : cp?.pass ? 'Continuous' : 'Broken', a.logicAvailable === false ? 'PDF has no logic' : `${a.criticalPath.length} activities`, cp?.pass === false ? 'bad' : '')}
+      ${tile('Checks passed', `${counted.filter(m => m.pass).length} / ${counted.length}`, 'schedule checks')}
     </div></section>`;
 
-    if (isCE(r) && ce) h += ceSection(r, H);
+    // 5. The contract checklist.
+    const list = isCE(r) ? ceChecklist(r) : checklist(r);
+    h += `<section>${H(isCE(r) ? `What clause ${cc.quote || '62.2'} needs` : `What the contract requires (clause ${r.contract.clauses.contents}${r.meta.type === 'revised' ? ` and ${r.contract.clauses.revised}` : ''})`)}
+      <table class="rt check"><tbody>${list.map(x => `<tr><td>${esc(x.item.text)}</td><td class="st">${chip(x.status)}</td><td class="small">${esc(x.comment)}</td></tr>`).join('')}</tbody></table>
+      <p class="small">Clause wording is paraphrased; check the contract for the exact words.</p></section>`;
 
-    if (a.dateChecks.length) {
-      h += `<section>${H('Contract dates')}<table class="rt"><thead><tr><th style="width:24%">Item</th><th style="width:13%">Contract</th><th style="width:13%">Programme</th><th style="width:12%"></th><th>Assessment</th></tr></thead><tbody>
-        ${a.dateChecks.map(d => `<tr><td><b>${esc(d.item)}</b></td><td>${fd(d.contract)}</td><td>${fd(d.programme)}</td><td>${chip(d.status)}</td><td>${esc(d.assessment)}</td></tr>`).join('')}</tbody></table></section>`;
-    }
-
-    h += documentsSection(r, H);
-
-    if (isCE(r)) {
-      h += `<section>${H(`What the ${doc} with a quotation should show`)}
-        <table class="rt"><thead><tr><th style="width:38%">Requirement (clauses ${esc(cc.quote || '62.2')}, ${esc(cc.delay || '63.5')} and ${esc(cc.risk || '63.8')})</th><th style="width:12%"></th><th>Comment</th></tr></thead><tbody>
-        ${ceChecklist(r).map(c => `<tr><td>${esc(c.item.text)}</td><td>${chip(c.status)}</td><td>${esc(c.comment)}</td></tr>`).join('')}
-        </tbody></table><p class="small">Clause content is paraphrased; refer to the contract for the exact wording.</p></section>`;
-    }
-    h += `<section>${H(isCE(r) ? `General ${doc} content (clause ${r.contract.clauses.contents})` : `What the contract requires the ${doc} to show`)}
-      ${isCE(r) ? `<p class="small">For information. Shortfalls here are matters for the next revised ${esc(doc)}, not reasons to reject the quotation.</p>` : ''}
-      <table class="rt"><thead><tr><th style="width:38%">Requirement (clause ${r.contract.clauses.contents}${r.meta.type === 'revised' ? ` and ${r.contract.clauses.revised}` : ''})</th><th style="width:12%"></th><th>Comment</th></tr></thead><tbody>
-      ${checklist(r).map(c => `<tr><td>${esc(c.item.text)}</td><td>${chip(c.status)}</td><td>${esc(c.comment)}</td></tr>`).join('')}
-      </tbody></table><p class="small">Clause content is paraphrased; refer to the contract for the exact wording. "Check" items need a manual check.</p></section>`;
-
-    const resChip = m => m.threshold === 'Informative' ? '' : m.pass == null ? '<span class="chip c-na">N/A</span>' : m.pass ? '<span class="chip c-ok">Pass</span>' : '<span class="chip c-bad">Fail</span>';
-    h += `<section>${H('Schedule checks')}<table class="rt"><thead><tr><th style="width:27%">Check</th><th style="width:10%">Result</th><th style="width:13%">Target</th><th style="width:9%"></th><th>Detail</th></tr></thead><tbody>
-      ${a.metrics.map(m => `<tr><td><b>${esc(m.label)}</b></td><td>${m.value == null ? '–' : esc(m.value) + esc(m.unit)}</td><td>${esc(m.threshold)}</td><td>${resChip(m)}</td><td>${esc(m.detail)}</td></tr>`).join('')}
-      </tbody></table><p class="small">Targets follow common practice (DCMA 14-point assessment). They are indicators, not contract requirements.${a.logicAvailable === false ? ' Checks marked N/A need the logic links, which a PDF does not contain.' : ''}</p></section>`;
-
-    const cp = a.criticalPath || [];
-    if (cp.length) {
-      h += `<section>${H(a.logicAvailable === false ? 'Lowest-float activities' : 'Critical path')}<p>${a.logicAvailable === false ? `Without logic links the critical path cannot be traced. These ${cp.length} incomplete activities have the lowest total float shown on the PDF.` : `${cp.length} activities lie on the driving path to planned Completion, traced back through the lowest-float predecessors.`}</p>
-        <table class="rt compact"><thead><tr><th style="width:14%">ID</th><th>Activity</th><th style="width:13%">Start</th><th style="width:13%">Finish</th><th style="width:8%">Float</th></tr></thead><tbody>
-        ${(cp.length > 45 ? [...cp.slice(0, 25), null, ...cp.slice(-15)] : cp).map(x => x ? `<tr><td>${esc(x.code)}</td><td>${esc(x.name)}</td><td>${fd(x.start)}</td><td>${fd(x.finish)}</td><td>${x.tf ?? '–'}</td></tr>` : `<tr><td colspan="5" class="small">… ${cp.length - 40} further activities …</td></tr>`).join('')}
-        </tbody></table></section>`;
-    }
-
-    if (a.comparison) h += changesSection(r, H);
-
-    const findings = a.findings.filter(f => f.severity !== 'observation');
-    if (findings.length) {
-      h += `<section>${H('Findings')}${findings.map(f => `<div class="finding"><div class="fh">${sev(f.severity)}<b>${esc(f.title)}</b></div>
-        <p>${esc(f.detail)}</p>${f.recommendation ? `<p class="rec"><b>Action:</b> ${esc(f.recommendation)}</p>` : ''}
-        ${f.activities?.length ? `<p class="small refs">${esc(f.activities.slice(0, 10).map(x => `${x.code} ${x.name}`).join(' · '))}${f.count > 10 ? ` · and ${f.count - 10} more` : ''}</p>` : ''}</div>`).join('')}</section>`;
-    }
-
-    const actions = actionsList(a);
-    if (actions.length) h += `<section>${H('Required before resubmission')}<ol class="actions">${actions.map(x => `<li>${esc(x)}</li>`).join('')}</ol></section>`;
-
+    // 6. The reply.
     h += `<section>${H(`Draft response to the ${t.submitter}`)}<div class="response" id="pmResponse">${paras(response(r, reasons))}</div></section>`;
 
+    // 7. Everything else, folded away (opened sections are included when saved as PDF).
+    const resChip = m => m.threshold === 'Informative' ? '' : m.pass == null ? '<span class="chip c-na">N/A</span>' : m.pass ? '<span class="chip c-ok">Pass</span>' : '<span class="chip c-bad">Fail</span>';
+    const cpl = a.criticalPath || [];
     const lists = a.metrics.filter(m => m.pass === false && m.list.length);
-    if (lists.length) {
-      h += `<section class="appendix"><h2>Appendix: activities flagged by the checks</h2>${lists.map(m => `<h3>${esc(m.label)} (${m.count})</h3>
-        <table class="rt compact"><thead><tr><th style="width:14%">ID</th><th>Activity</th><th style="width:13%">Start</th><th style="width:13%">Finish</th><th style="width:8%">Float</th></tr></thead><tbody>
-        ${m.list.slice(0, 40).map(x => `<tr><td>${esc(x.code)}</td><td>${esc(x.name)}</td><td>${fd(x.start)}</td><td>${fd(x.finish)}</td><td>${x.tf ?? '–'}</td></tr>`).join('')}
-        </tbody></table>${m.count > 40 ? `<p class="small">Showing 40 of ${m.count}.</p>` : ''}`).join('')}</section>`;
-    }
-
     const notes = [...(r.programme.warnings || []), ...(r.notes || [])];
-    h += `<footer class="foot">${notes.length ? `<p>${notes.map(esc).join('<br>')}</p>` : ''}
-      <p>Prepared from automated checks of the submitted file${a.comparison ? ` and comparison with ${esc(cmpName(a.comparison))}${r.compare?.name ? ` (${esc(r.compare.name)})` : ''}` : ''}. The ${esc(t.acceptor)} remains responsible for the decision ${isCE(r) ? 'on the quotation' : `to accept or not accept the ${esc(doc)}`}. Contract clauses are paraphrased.</p></footer>`;
+    let d = '';
+    if (isCE(r) && ce) d += det(`The compensation event in the ${doc}`, ceSection(r, none));
+    if (c) d += det(`What changed since ${cmpName(c).replace(/ \(.*$/, '')}`, changesSection(r, none));
+    d += det('Schedule checks', `<table class="rt"><thead><tr><th style="width:27%">Check</th><th style="width:10%">Result</th><th style="width:13%">Target</th><th style="width:9%"></th><th>Detail</th></tr></thead><tbody>
+      ${a.metrics.map(m => `<tr><td><b>${esc(m.label)}</b></td><td>${m.value == null ? '–' : esc(m.value) + esc(m.unit)}</td><td>${esc(m.threshold)}</td><td>${resChip(m)}</td><td>${esc(m.detail)}</td></tr>`).join('')}
+      </tbody></table><p class="small">Targets follow common practice (DCMA 14-point). They are indicators, not contract requirements.${a.logicAvailable === false ? ' N/A checks need logic links, which a PDF does not contain.' : ''}</p>`);
+    if (cpl.length) d += det(a.logicAvailable === false ? 'Lowest-float activities' : `Critical path (${cpl.length} activities)`, `<table class="rt compact"><thead><tr><th style="width:14%">ID</th><th>Activity</th><th style="width:13%">Start</th><th style="width:13%">Finish</th><th style="width:8%">Float</th></tr></thead><tbody>
+      ${(cpl.length > 45 ? [...cpl.slice(0, 25), null, ...cpl.slice(-15)] : cpl).map(x => x ? `<tr><td>${esc(x.code)}</td><td>${esc(x.name)}</td><td>${fd(x.start)}</td><td>${fd(x.finish)}</td><td>${x.tf ?? '–'}</td></tr>` : `<tr><td colspan="5" class="small">… ${cpl.length - 40} more …</td></tr>`).join('')}</tbody></table>`);
+    if (a.dateChecks.length) d += det('Contract dates', `<table class="rt"><thead><tr><th style="width:24%">Item</th><th style="width:13%">Contract</th><th style="width:13%">Programme</th><th style="width:12%"></th><th>Assessment</th></tr></thead><tbody>
+      ${a.dateChecks.map(x => `<tr><td><b>${esc(x.item)}</b></td><td>${fd(x.contract)}</td><td>${fd(x.programme)}</td><td>${chip(x.status)}</td><td>${esc(x.assessment)}</td></tr>`).join('')}</tbody></table>`);
+    d += det('Contract documents used', documentsSection(r, none));
+    if (isCE(r)) d += det(`General ${doc} content (clause ${r.contract.clauses.contents})`, `<p class="small">For the next revised ${esc(doc)}; not reasons to reject the quotation.</p><table class="rt check"><tbody>${checklist(r).map(x => `<tr><td>${esc(x.item.text)}</td><td class="st">${chip(x.status)}</td><td class="small">${esc(x.comment)}</td></tr>`).join('')}</tbody></table>`);
+    const all = a.findings.filter(f => f.severity !== 'observation');
+    if (all.length) d += det(`All findings (${all.length})`, all.map(f => `<div class="finding"><div class="fh">${sev(f.severity)}<b>${esc(f.title)}</b></div><p>${esc(f.detail)}</p>${f.recommendation ? `<p class="rec"><b>Action:</b> ${esc(f.recommendation)}</p>` : ''}${f.activities?.length ? `<p class="small refs">${esc(f.activities.slice(0, 10).map(x => `${x.code} ${x.name}`).join(' · '))}${f.count > 10 ? ` · and ${f.count - 10} more` : ''}</p>` : ''}</div>`).join(''));
+    if (lists.length) d += det('Activities flagged by the checks', lists.map(m => `<h3>${esc(m.label)} (${m.count})</h3><table class="rt compact"><thead><tr><th style="width:14%">ID</th><th>Activity</th><th style="width:13%">Start</th><th style="width:13%">Finish</th><th style="width:8%">Float</th></tr></thead><tbody>
+      ${m.list.slice(0, 40).map(x => `<tr><td>${esc(x.code)}</td><td>${esc(x.name)}</td><td>${fd(x.start)}</td><td>${fd(x.finish)}</td><td>${x.tf ?? '–'}</td></tr>`).join('')}</tbody></table>${m.count > 40 ? `<p class="small">Showing 40 of ${m.count}.</p>` : ''}`).join(''));
+    if (notes.length) d += det('Notes on the files', `<p class="small">${notes.map(esc).join('<br>')}</p>`);
+    h += `<section class="detail"><h2>Detail</h2><p class="small no-print">Click a heading to open it. Open sections are included when you save as PDF.</p>${d}</section>`;
+
+    h += `<footer class="foot"><p>Prepared from automated checks of the submitted file${c ? ` and ${esc(cmpName(c))}` : ''}. The ${esc(t.acceptor)} remains responsible for the decision ${isCE(r) ? 'on the quotation' : `to accept or not accept the ${esc(doc)}`}.</p></footer>`;
     return `<article class="paper">${h}</article>`;
   }
 
@@ -337,15 +308,6 @@
     return h + '</section>';
   }
 
-  function actionsList(a) {
-    const seen = new Set(), out = [];
-    for (const f of a.findings) {
-      if (!f.recommendation || f.severity === 'observation' || seen.has(f.recommendation)) continue;
-      seen.add(f.recommendation);
-      out.push(f.recommendation);
-    }
-    return out;
-  }
   const tile = (k, v, s, cls = '') => `<div class="tile ${cls}"><div class="k">${esc(k)}</div><div class="v">${v}</div><div class="s">${esc(s)}</div></div>`;
   function addDays(d, n) { const x = new Date(Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) + n * 864e5); return x.toISOString().slice(0, 10); }
   function headline(r, reasons) {

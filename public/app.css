@@ -183,6 +183,36 @@ details.more[open] summary::before { transform: rotate(90deg); }
 details.more summary .faint { font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 details.more > .grid { margin-top: 14px; }
 .found-h .faint { font-size: 12.5px; }
+.hintline { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--muted); margin-top: 8px; }
+.upd-line { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line-2); font-size: 13px; }
+.upd-line > span { flex: 1; min-width: 200px; display: inline-flex; gap: 6px; align-items: center; }
+input.accdate { width: 140px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); font-size: 12.5px; }
+.doctype.t-upd { background-color: var(--brand-soft); color: var(--brand-ink); }
+.neg { color: var(--bad); }
+.static { padding: 9px 0; font-weight: 600; }
+.btnrow { display: flex; gap: 10px; flex-wrap: wrap; }
+.result-big { padding: 6px 0 4px; }
+.result-big .k { display: block; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 700; }
+.result-big b { display: block; font-size: 26px; margin: 4px 0 2px; }
+.narrow.wide { max-width: 1120px; }
+.pagehead .btn { flex: none; }
+.pagehead > div:first-child { flex: 1; min-width: 0; }
+.tablewrap { overflow-x: auto; border: 1px solid var(--line-2); border-radius: 12px; }
+table.updt { width: 100%; border-collapse: collapse; font-size: 13px; }
+table.updt th { text-align: left; font-size: 11.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); padding: 9px 10px; background: var(--panel-2); border-bottom: 1px solid var(--line-2); position: sticky; top: 0; }
+table.updt td { padding: 9px 10px; border-bottom: 1px solid var(--line-2); vertical-align: top; }
+table.updt tr:last-child td { border-bottom: 0; }
+table.updt tr.off td { opacity: .55; }
+table.updt input[type=date], table.updt select.pick, table.updt input.pct { padding: 5px 7px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); font-size: 12.5px; }
+table.updt input.pct { width: 64px; }
+table.updt select.pick { max-width: 280px; }
+table.updt .evcell { color: var(--muted); margin-top: 6px; font-size: 12.5px; }
+table.updt td:first-child { width: 28px; }
+table.updt .pctline { display: flex; gap: 6px; align-items: center; margin-top: 6px; color: var(--muted); font-size: 12px; }
+table.updt .ev { margin-bottom: 4px; }
+table.updt .ev b { color: var(--ink); font-weight: 600; margin-right: 4px; }
+table.updt.small td { padding: 6px 10px; }
+.btn[disabled] { opacity: .5; cursor: not-allowed; }
 .accepted { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line-2); font-size: 13px; }
 .accepted .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; }
 
