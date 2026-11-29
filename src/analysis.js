@@ -3,6 +3,7 @@
 // clause 31.2 content indicators, critical path, and comparison with the Accepted Programme.
 const { daysBetween, round1, pct } = require('./util');
 const { prepare } = require('./documents');
+const U_join = a => (a.length <= 1 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]);
 
 const HIGH = 44; // working days, the usual high float / high duration threshold
 const ref = a => ({ code: a.code, name: a.name, start: a.start, finish: a.finish, tf: a.totalFloatDays });
@@ -58,7 +59,8 @@ function analyse(prog, projectIn, meta = {}, accepted = null, docsIn = []) {
 
   // Planned Completion: a Completion milestone (excluding sectional), else the latest finish.
   const lastFinish = work.reduce((m, a) => (a.finish && (!m || a.finish > m.finish) ? a : m), null);
-  const hasPred = a => !!prog.relationships.find(r => r.succ === a.key);
+  const noLogic = !!prog.logicUnavailable; // e.g. a PDF: dates and float are known, links are not
+  const hasPred = a => noLogic || !!prog.relationships.find(r => r.succ === a.key);
   const complCands = work.filter(a => isMilestone(a) && PATTERNS.completion.test(a.name) && !/section|key date|kd\d|phase|stage|partial|substantial|site works|construction complete|by others/i.test(a.name));
   // Prefer an explicit "planned Completion" milestone, then any logic-driven Completion milestone, then any.
   const complMs = complCands.find(a => /planned completion/i.test(a.name) && hasPred(a))
@@ -70,7 +72,11 @@ function analyse(prog, projectIn, meta = {}, accepted = null, docsIn = []) {
   const plannedCompletion = completionAct?.finish || prog.projectFinish || null;
 
   const metrics = [];
-  const M = (id, label, value, threshold, pass, detail, list = [], unit = '') => metrics.push({ id, label, value, threshold, pass, detail, unit, list: list.slice(0, 60).map(ref), count: list.length });
+  const NA = 'Not available: logic links are not shown in a PDF.';
+  const LOGIC_IDS = new Set(['logic', 'leads', 'lags', 'fs', 'sf', 'outOfSequence']);
+  const M = (id, label, value, threshold, pass, detail, list = [], unit = '') => metrics.push(noLogic && LOGIC_IDS.has(id)
+    ? { id, label, value: null, threshold, pass: null, detail: NA, unit: '', list: [], count: 0 }
+    : { id, label, value, threshold, pass, detail, unit, list: list.slice(0, 60).map(ref), count: list.length });
 
   // 1. Logic
   const firstStart = work.reduce((m, a) => (a.start && (!m || a.start < m.start) ? a : m), null);
@@ -142,10 +148,21 @@ function analyse(prog, projectIn, meta = {}, accepted = null, docsIn = []) {
       node = drv;
     }
   }
+  if (noLogic) {
+    // No links: list the lowest-float activities as the apparent critical path.
+    path.length = 0;
+    const floats = incomplete.map(a => a.totalFloatDays).filter(v => v != null);
+    if (floats.length) {
+      const minTf = Math.min(...floats);
+      path.push(...incomplete.filter(a => a.totalFloatDays != null && a.totalFloatDays <= minTf + 0.5).sort((a, b) => (a.start || '').localeCompare(b.start || '')).slice(0, 120));
+    }
+  }
   const cpStart = path[0];
-  const cpOk = path.length >= 3 && cpStart && (cpStart.status === 'in_progress' || !dd || daysBetween(dd, cpStart.start) <= 20 || isMilestone(cpStart) && !predsOf[cpStart.key]);
-  const cpBreak = !cpOk && cpStart ? cpStart : null;
-  M('criticalPath', 'Continuous critical path', path.length, 'Continuous to Completion', cpOk,
+  const cpOk = noLogic ? null : path.length >= 3 && cpStart && (cpStart.status === 'in_progress' || !dd || daysBetween(dd, cpStart.start) <= 20 || isMilestone(cpStart) && !predsOf[cpStart.key]);
+  const cpBreak = cpOk === false && cpStart ? cpStart : null;
+  if (noLogic) metrics.push({ id: 'criticalPath', label: 'Continuous critical path', value: null, threshold: 'Continuous to Completion', pass: null, unit: '', list: [], count: 0,
+    detail: path.length ? `Not verifiable from a PDF. ${path.length} activities share the lowest total float (${path[0].totalFloatDays} days) and are listed as the apparent critical path.` : 'Not verifiable from a PDF, and no float values are shown.' });
+  else M('criticalPath', 'Continuous critical path', path.length, 'Continuous to Completion', cpOk,
     path.length ? (cpOk ? `A driving path of ${path.length} activities runs from ${cpStart.code} to ${completionAct.code}.` : `The driving path to ${completionAct?.code || 'Completion'} stops at ${cpStart.code} (${cpStart.name}), starting ${cpStart.start}${cpStart.constraint?.hard ? `, held by a "${cpStart.constraint.type}" constraint` : !predsOf[cpStart.key] ? ', which has no predecessor' : ''}.`) : 'No driving path to Completion could be traced.',
     cpBreak ? [cpBreak] : []);
   const cpLen = dd && plannedCompletion ? daysBetween(dd, plannedCompletion) : null;
@@ -211,45 +228,111 @@ function analyse(prog, projectIn, meta = {}, accepted = null, docsIn = []) {
   ind.resources = { count: resourced.length, of: tasks.length };
   ind.actuals = { count: work.filter(a => a.actualStart).length };
 
-  // 7. Comparison with the Accepted Programme
+  // 7. Comparison with an earlier programme (the Accepted Programme, a previous submission or another file).
   let comparison = null;
+  const cmp = {}; // full lists, used by the clause 62.2 checks
   if (accepted) {
     const accActs = accepted.activities.filter(a => a.type !== 'wbs_summary' && a.type !== 'loe');
+    const norm = s => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+    // Match on activity ID; fall back to the activity name where IDs differ or aren't shown.
     const accBy = Object.fromEntries(accActs.map(a => [a.code, a]));
-    const curBy = Object.fromEntries(work.map(a => [a.code, a]));
-    const added = work.filter(a => !accBy[a.code]);
-    const removed = accActs.filter(a => !curBy[a.code]);
-    const durChanged = work.filter(a => accBy[a.code] && a.durationDays != null && accBy[a.code].durationDays != null && Math.abs(a.durationDays - accBy[a.code].durationDays) >= 1)
-      .map(a => ({ ...ref(a), was: accBy[a.code].durationDays, now: a.durationDays }));
-    const actualsChanged = work.filter(a => accBy[a.code] && ((accBy[a.code].actualStart && a.actualStart !== accBy[a.code].actualStart) || (accBy[a.code].actualFinish && a.actualFinish !== accBy[a.code].actualFinish)))
-      .map(a => ({ ...ref(a), was: `${accBy[a.code].actualStart || '-'} / ${accBy[a.code].actualFinish || '-'}`, now: `${a.actualStart || '-'} / ${a.actualFinish || '-'}` }));
-    const accKey = Object.fromEntries(accActs.map(a => [a.key, a.code]));
-    const relSet = rs => new Set(rs.map(r => `${r.predCode}>${r.succCode}:${r.type}:${r.lagDays}`));
-    const accRels = relSet(accepted.relationships.filter(r => accKey[r.pred] && accKey[r.succ]).map(r => ({ ...r, predCode: accKey[r.pred], succCode: accKey[r.succ] })));
-    const curRels = relSet(rels.map(r => ({ ...r, predCode: byKey[r.pred].code, succCode: byKey[r.succ].code })));
-    const relAdded = [...curRels].filter(x => !accRels.has(x)).length;
-    const relRemoved = [...accRels].filter(x => !curRels.has(x)).length;
-    const msMoves = work.filter(a => isMilestone(a) && accBy[a.code] && a.finish && accBy[a.code].finish && a.finish !== accBy[a.code].finish)
-      .map(a => ({ ...ref(a), was: accBy[a.code].finish, now: a.finish, moved: daysBetween(accBy[a.code].finish, a.finish) }))
-      .sort((a, b) => Math.abs(b.moved) - Math.abs(a.moved));
-    const accCompl = (complMs && accBy[complMs.code]?.finish) || accepted.activities.reduce((m, a) => (a.finish && a.finish > m ? a.finish : m), '');
-    const due = dd ? accActs.filter(a => a.finish && a.finish <= dd) : [];
-    const doneOfDue = due.filter(a => curBy[a.code]?.status === 'complete').length;
+    const accByName = {};
+    for (const a of accActs) if (!accByName[norm(a.name)]) accByName[norm(a.name)] = a;
+    const match = a => accBy[a.code] || accByName[norm(a.name)] || null;
+    const matched = new Set();
+    const pairs = [];
+    for (const a of work) { const b = match(a); if (b && !matched.has(b)) { matched.add(b); pairs.push([a, b]); } }
+    const added = work.filter(a => !pairs.some(p => p[0] === a));
+    const removed = accActs.filter(b => !matched.has(b));
+    const durChanged = pairs.filter(([a, b]) => a.durationDays != null && b.durationDays != null && Math.abs(a.durationDays - b.durationDays) >= 1)
+      .map(([a, b]) => ({ ...ref(a), was: b.durationDays, now: a.durationDays }));
+    const actualsChanged = pairs.filter(([a, b]) => (b.actualStart && a.actualStart !== b.actualStart) || (b.actualFinish && a.actualFinish !== b.actualFinish))
+      .map(([a, b]) => ({ ...ref(a), was: `${b.actualStart || '-'} / ${b.actualFinish || '-'}`, now: `${a.actualStart || '-'} / ${a.actualFinish || '-'}` }));
+    const moves = pairs.filter(([a, b]) => a.finish && b.finish && a.finish !== b.finish && a.status !== 'complete')
+      .map(([a, b]) => ({ ...ref(a), was: b.finish, now: a.finish, moved: daysBetween(b.finish, a.finish), milestone: isMilestone(a) }))
+      .sort((x, y) => Math.abs(y.moved) - Math.abs(x.moved));
+    const floatChanges = pairs.filter(([a, b]) => a.totalFloatDays != null && b.totalFloatDays != null && Math.abs(a.totalFloatDays - b.totalFloatDays) >= 1 && a.status !== 'complete')
+      .map(([a, b]) => ({ ...ref(a), was: b.totalFloatDays, now: a.totalFloatDays }));
+    let relAdded = null, relRemoved = null;
+    cmp.relAddedList = []; cmp.relRemovedList = [];
+    if (!noLogic && !accepted.logicUnavailable) {
+      const accKey = Object.fromEntries(accActs.map(a => [a.key, a.code]));
+      const toKey = r => `${r.predCode}>${r.succCode}:${r.type}:${r.lagDays}`;
+      const accR = accepted.relationships.filter(r => accKey[r.pred] && accKey[r.succ]).map(r => ({ ...r, predCode: accKey[r.pred], succCode: accKey[r.succ] }));
+      const curR = rels.map(r => ({ ...r, predCode: byKey[r.pred].code, succCode: byKey[r.succ].code }));
+      const accSet = new Set(accR.map(toKey)), curSet = new Set(curR.map(toKey));
+      cmp.relAddedList = curR.filter(r => !accSet.has(toKey(r)));
+      cmp.relRemovedList = accR.filter(r => !curSet.has(toKey(r)));
+      relAdded = cmp.relAddedList.length; relRemoved = cmp.relRemovedList.length;
+    }
+    // Planned Completion in the earlier programme: the same milestone, else its own Completion milestone, else its last finish.
+    const accComplMs = (completionAct && match(completionAct))
+      || accActs.filter(a => isMilestone(a) && /planned completion/i.test(a.name)).sort((a, b) => (b.finish || '').localeCompare(a.finish || ''))[0];
+    const accCompl = accComplMs?.finish || accActs.reduce((m, a) => (a.finish && a.finish > m ? a.finish : m), '') || null;
+    const due = dd && meta.type !== 'ce' ? accActs.filter(a => a.finish && a.finish <= dd) : [];
+    const doneOfDue = due.filter(b => pairs.find(p => p[1] === b)?.[0].status === 'complete').length;
     const bei = due.length ? round1(doneOfDue / due.length * 100) / 100 : null;
-    const missed = due.filter(a => curBy[a.code] && curBy[a.code].status !== 'complete');
+    const missed = due.map(b => pairs.find(p => p[1] === b)?.[0]).filter(a => a && a.status !== 'complete');
+    Object.assign(cmp, { added, removed, durChanged, pairs });
     comparison = {
-      acceptedName: accepted.name, acceptedDataDate: accepted.dataDate,
-      plannedCompletionWas: accCompl || null, plannedCompletionNow: plannedCompletion,
+      label: meta.compareLabel || accepted.name, acceptedName: accepted.name, acceptedDataDate: accepted.dataDate, acceptedSource: accepted.source,
+      plannedCompletionWas: accCompl, plannedCompletionNow: plannedCompletion,
       completionMovement: accCompl && plannedCompletion ? daysBetween(accCompl, plannedCompletion) : null,
-      added: added.length, removed: removed.length, addedList: added.slice(0, 40).map(ref), removedList: removed.slice(0, 40).map(ref),
-      durationChanges: durChanged.length, durationList: durChanged.slice(0, 40),
+      matched: pairs.length, added: added.length, removed: removed.length,
+      addedList: added.slice(0, 60).map(ref), removedList: removed.slice(0, 60).map(ref),
+      durationChanges: durChanged.length, durationList: durChanged.slice(0, 60),
       logicAdded: relAdded, logicRemoved: relRemoved,
-      milestoneMoves: msMoves.slice(0, 30),
+      moves: moves.slice(0, 60), movedCount: moves.length, slippedCount: moves.filter(m => m.moved > 0).length, improvedCount: moves.filter(m => m.moved < 0).length,
+      milestoneMoves: moves.filter(m => m.milestone).slice(0, 30),
+      floatChanges: floatChanges.sort((x, y) => (x.now - x.was) - (y.now - y.was)).slice(0, 40), floatErodedCount: floatChanges.filter(f => f.now < f.was).length,
       actualsChanged: actualsChanged.slice(0, 40), actualsChangedCount: actualsChanged.length,
-      bei, plannedToFinish: due.length, finished: doneOfDue, missedList: missed.slice(0, 40).map(a => ref(curBy[a.code]))
+      bei, plannedToFinish: due.length, finished: doneOfDue, missedList: missed.slice(0, 40).map(ref)
     };
-    M('bei', 'Baseline execution index', bei, '≥ 0.95', bei == null || bei >= 0.95,
-      bei == null ? 'No activities in the Accepted Programme were due by the data date.' : `${doneOfDue} of ${due.length} activities due to finish by the data date (per the Accepted Programme) have finished.`, missed.map(a => curBy[a.code]));
+    if (meta.type !== 'ce') M('bei', 'Baseline execution index', bei, '≥ 0.95', bei == null || bei >= 0.95,
+      bei == null ? 'No activities in the earlier programme were due by the data date.' : `${doneOfDue} of ${due.length} activities due to finish by the data date (per the earlier programme) have finished.`, missed);
+  }
+
+  // 7b. Clause 62.2: a programme submitted with a compensation event quotation.
+  let ce = null;
+  if (meta.type === 'ce') {
+    const num = String(meta.ceRef || '').match(/(\d+)(?!.*\d)/)?.[1];
+    const ceRe = num ? new RegExp(`\\b(?:ce|cen|ce\\s*no\\.?|compensation event)\\s*[-_#:.]?\\s*0*${+num}\\b`, 'i') : null;
+    const named = ceRe ? work.filter(a => ceRe.test(a.name) || ceRe.test(a.code) || ceRe.test(a.wbs || '')) : [];
+    const addedSet = new Set(cmp.added || []);
+    const ceActs = [...new Set([...named, ...(cmp.added || [])])];
+    const ceCodes = new Set(ceActs.map(a => a.code));
+    const cpCodes = new Set(path.map(a => a.code));
+    const onCp = ceActs.filter(a => cpCodes.has(a.code));
+    const unlinked = noLogic ? [] : ceActs.filter(a => a.status !== 'complete' && (!predsOf[a.key] || !succsOf[a.key]));
+    // Event activities that drive planned Completion: linked through to it, with no more float than it has.
+    const reaches = a => {
+      if (!completionAct) return false;
+      const seen = new Set([a.key]), q = [a.key];
+      while (q.length && seen.size < 20000) {
+        const k = q.shift();
+        if (k === completionAct.key) return true;
+        for (const r of succsOf[k] || []) if (!seen.has(r.succ)) { seen.add(r.succ); q.push(r.succ); }
+      }
+      return false;
+    };
+    const ctf = completionAct?.totalFloatDays;
+    const driving = noLogic ? [] : ceActs.filter(a => a.status !== 'complete' && (ctf != null && a.totalFloatDays != null ? a.totalFloatDays <= ctf + 0.5 : a.critical) && reaches(a));
+    const otherDur = (cmp.durChanged || []).filter(x => !ceCodes.has(x.code));
+    const otherLogic = [...(cmp.relAddedList || []), ...(cmp.relRemovedList || [])].filter(r => !ceCodes.has(r.predCode) && !ceCodes.has(r.succCode));
+    const keyMoves = comparison ? comparison.milestoneMoves.filter(m => (d.keyDates || []).some(k => matchMilestone([work.find(a => a.code === m.code)].filter(Boolean), k, PATTERNS.keyDate)) || PATTERNS.keyDate.test(m.name) || /section/i.test(m.name)) : [];
+    const quoted = meta.quotedDelay === '' || meta.quotedDelay == null ? null : +meta.quotedDelay;
+    ce = {
+      ref: meta.ceRef || '', dividingDate: meta.dividingDate || null, quotedDelay: quoted,
+      delay: comparison?.completionMovement ?? null,
+      activities: ceActs.slice(0, 60).map(ref), named: named.length, added: addedSet.size,
+      onCriticalPath: onCp.map(ref), driving: driving.map(ref), unlinked: unlinked.map(ref),
+      otherDurations: otherDur.slice(0, 40), otherDurationCount: otherDur.length,
+      removed: (cmp.removed || []).slice(0, 40).map(ref), removedCount: (cmp.removed || []).length,
+      otherLogicCount: otherLogic.length, actualsChangedCount: comparison?.actualsChangedCount || 0,
+      dataDateChanged: !!(accepted?.dataDate && dd && accepted.dataDate !== dd), acceptedDataDate: accepted?.dataDate || null,
+      keyDateMoves: keyMoves, tra: ceActs.some(a => PATTERNS.tra.test(a.name)),
+      hasBaseline: !!accepted
+    };
   }
 
   // 8. Findings from the automatic checks
@@ -258,29 +341,31 @@ function analyse(prog, projectIn, meta = {}, accepted = null, docsIn = []) {
   const mt = id => metrics.find(m => m.id === id);
   const narr = docs.narrative; // what a submitted narrative covers (text excerpts), if one was uploaded
   const narrative = !!(meta.narrative || meta.hasNarrative || narr);
-  if (!mt('criticalPath').pass) F('critical', 'logic', 'No continuous critical path to Completion', mt('criticalPath').detail + ' The programme cannot be relied on to show how delay to any activity affects Completion.', 'not_realistic', mt('criticalPath').list.map(x => work.find(a => a.code === x.code)).filter(Boolean),
+  if (mt('criticalPath').pass === false) F('critical', 'logic', 'No continuous critical path to Completion', mt('criticalPath').detail + ' The programme cannot be relied on to show how delay to any activity affects Completion.', 'not_realistic', mt('criticalPath').list.map(x => work.find(a => a.code === x.code)).filter(Boolean),
     'Link the logic so that a continuous driving path runs from the data date to planned Completion, and remove any constraint that breaks it.');
-  if (!mt('logic').pass) F('major', 'logic', 'Activities without logic', mt('logic').detail + ' Open-ended activities make the dates unreliable.', 'not_practicable', openEnds,
+  if (mt('logic').pass === false) F('major', 'logic', 'Activities without logic', mt('logic').detail + ' Open-ended activities make the dates unreliable.', 'not_practicable', openEnds,
     'Give every activity at least one predecessor and one successor (other than the first and last activities).');
   if (leads.length) F('major', 'logic', 'Negative lags (leads) used', mt('leads').detail + ' Leads hide the true sequence of work.', 'not_realistic', leads.map(r => byKey[r.succ]),
     'Replace leads with start-to-start relationships or split the activities so the overlap is shown explicitly.');
-  if (!mt('hardConstraints').pass) F('major', 'logic', 'Excessive hard constraints', mt('hardConstraints').detail, 'not_realistic', hard,
+  if (mt('hardConstraints').pass === false) F('major', 'logic', 'Excessive hard constraints', mt('hardConstraints').detail, 'not_realistic', hard,
     'Remove hard constraints and drive the dates with logic; keep only contractually fixed dates, each justified in the narrative.');
   else if (hard.length) F('minor', 'logic', 'Hard constraints used', mt('hardConstraints').detail + ' Each should be justified.', null, hard,
     'Explain each constraint in the narrative or replace it with logic.');
   if (negFloat.length) F('major', 'dates', 'Negative float', mt('negativeFloat').detail, 'not_practicable', negFloat,
     'Resolve the negative float: show how the work will be re-sequenced or recovered, or notify the cause if it is a compensation event.');
-  if (!mt('highFloat').pass) F('minor', 'logic', 'High float', mt('highFloat').detail, null, highFloat,
+  if (mt('highFloat').pass === false) F('minor', 'logic', 'High float', mt('highFloat').detail, null, highFloat,
     'Check the logic of the high-float activities; most will need further successors.');
-  if (!mt('highDuration').pass) F('minor', 'presentation', 'Long activity durations', mt('highDuration').detail, null, highDur,
+  if (mt('highDuration').pass === false) F('minor', 'presentation', 'Long activity durations', mt('highDuration').detail, null, highDur,
     'Break long activities into shorter operations so that progress can be measured.');
-  if (invalid.length) F('major', 'progress_and_change', 'Invalid dates against the data date', mt('invalidDates').detail, 'not_realistic', invalid,
+  if (invalid.length && prog.dataDateAssumed) F('minor', 'progress_and_change', 'Dates may be invalid against the data date', `${mt('invalidDates').detail} The PDF does not state its data date, so ${dd} was assumed; confirm the data date before relying on this.`, null, invalid,
+    'State the data date on the programme, and reschedule from it so that no actual dates are in the future and no remaining work is in the past.');
+  else if (invalid.length) F('major', 'progress_and_change', 'Invalid dates against the data date', mt('invalidDates').detail, 'not_realistic', invalid,
     'Reschedule from the data date so that no actual dates are in the future and no remaining work is in the past.');
   if (oos.length) F('minor', 'progress_and_change', 'Out-of-sequence progress', mt('outOfSequence').detail, null, oos.map(r => byKey[r.succ]),
     'Correct the logic to reflect how the work is actually being carried out.');
   if (sf.length) F('minor', 'logic', 'Start-to-finish relationships', mt('sf').detail, null, sf.map(r => byKey[r.succ]),
     'Replace start-to-finish links with conventional logic.');
-  if (!mt('lags').pass) F('minor', 'logic', 'Heavy use of lags', mt('lags').detail, null, lags.map(r => byKey[r.succ]),
+  if (mt('lags').pass === false) F('minor', 'logic', 'Heavy use of lags', mt('lags').detail, null, lags.map(r => byKey[r.succ]),
     'Replace lags that represent work or waiting time (curing, approvals, deliveries) with activities.');
   for (const c of dateChecks) {
     const act = c.activity ? [work.find(a => a.code === c.activity.code)].filter(Boolean) : [];
@@ -318,11 +403,13 @@ function analyse(prog, projectIn, meta = {}, accepted = null, docsIn = []) {
   if (meta.type === 'revised' && !dd) F('major', 'progress_and_change', 'No data date', 'A revised programme must show progress to a stated date.', 'missing_required_information', [], 'Set and state the data date.');
   if (meta.type === 'revised' && dd && !ind.actuals.count) F('major', 'progress_and_change', 'No progress recorded', 'No activities have actual dates, so the programme does not show actual progress.', 'missing_required_information', [],
     'Record actual start and finish dates and remaining durations for all work in progress and complete.');
-  if (dd && meta.submittedDate && daysBetween(dd, meta.submittedDate) > 31) F('minor', 'progress_and_change', 'Data date is out of date', `The data date (${dd}) is ${daysBetween(dd, meta.submittedDate)} days before submission.`, null, [],
+  if (dd && meta.type !== 'ce' && meta.submittedDate && daysBetween(dd, meta.submittedDate) > 31) F('minor', 'progress_and_change', 'Data date is out of date', `The data date (${dd}) is ${daysBetween(dd, meta.submittedDate)} days before submission.`, null, [],
     'Update the programme to a current data date before submission.');
-  if (comparison?.actualsChangedCount) F('major', 'progress_and_change', 'Actual dates changed since the Accepted Programme', `${comparison.actualsChangedCount} activities have different actual dates from the Accepted Programme. Actual dates should not change once recorded.`, 'not_realistic', [],
-    'Restore the actual dates recorded in the Accepted Programme, or explain each change.');
-  if (comparison?.bei != null && comparison.bei < 0.95) F('minor', 'progress_and_change', 'Progress behind the Accepted Programme', mt('bei').detail, null, [],
+  if (comparison?.actualsChangedCount && meta.type !== 'ce') F('major', 'progress_and_change', 'Actual dates changed since the earlier programme', `${comparison.actualsChangedCount} activities have different actual dates from ${comparison.label}. Actual dates should not change once recorded.`, 'not_realistic', [],
+    'Restore the actual dates recorded previously, or explain each change.');
+  if (comparison && comparison.completionMovement > 0 && meta.type === 'revised') F('minor', 'progress_and_change', 'Planned Completion later than the earlier programme', `Planned Completion has moved ${comparison.completionMovement} days later than in ${comparison.label} (${comparison.plannedCompletionWas} to ${comparison.plannedCompletionNow}).`, null, [],
+    'Explain the cause of the delay (Contractor risk or compensation event) and how it will be dealt with (clause 32.1).');
+  if (comparison?.bei != null && comparison.bei < 0.95) F('minor', 'progress_and_change', 'Progress behind the earlier programme', mt('bei').detail, null, [],
     'Explain the slippage and how the Contractor plans to deal with the delay (clause 32.1).');
 
   // Scope requirements the user has ticked for this project.
@@ -337,6 +424,51 @@ function analyse(prog, projectIn, meta = {}, accepted = null, docsIn = []) {
     const tooLong = tasks.filter(a => (a.durationDays || 0) > sc.maxDuration);
     if (tooLong.length) F('major', 'scope_compliance', `Activities longer than ${sc.maxDuration} days`, `The Scope limits activity durations to ${sc.maxDuration} working days; ${tooLong.length} incomplete activities are longer.`, 'not_compliant_with_scope', tooLong, `Split activities longer than ${sc.maxDuration} days.`);
   }
+  // PDF-only submissions.
+  if (noLogic) {
+    F('minor', 'presentation', 'Programme submitted as a PDF only', 'The logic links, lags and constraint types are not shown in a PDF, so the critical path and the sequence of work cannot be verified. Dates, durations and float were read from the printed table.', null, [],
+      'Ask for the native programme file (P6 .xer or MS Project) with each submission so the logic can be checked.');
+    if (!ind.floatValues.present) F('major', 'float_and_risk', 'Float not shown', 'The PDF has no total float column, so the programme does not show the provisions for float.', 'missing_required_information', [], 'Show total float for each activity.');
+  }
+
+  // Clause 62.2 checks: the programme submitted with a compensation event quotation.
+  if (ce) {
+    const cl = meta.clauses || {};
+    if (!ce.hasBaseline) {
+      F('major', 'progress_and_change', 'No Accepted Programme to compare with', `The alterations caused by the compensation event can only be identified against the Accepted Programme current at the dividing date${ce.dividingDate ? ` (${ce.dividingDate})` : ''}.`, 'ce_not_based_on_accepted', [],
+        'Add the Accepted Programme current at the dividing date and run the review again.');
+    } else {
+      if (ce.dividingDate && ce.acceptedDataDate && ce.acceptedDataDate > ce.dividingDate) F('minor', 'progress_and_change', 'Comparison programme is later than the dividing date', `The programme compared against has a data date of ${ce.acceptedDataDate}, after the dividing date of ${ce.dividingDate}. Check that the Accepted Programme current at the dividing date was used.`, null, [],
+        'Compare against the Accepted Programme current at the dividing date.');
+      if (!ce.activities.length) F('major', 'progress_and_change', 'Compensation event not shown in the programme', `No activities for ${ce.ref || 'the compensation event'} were found${ce.ref ? ' by reference' : ''}, and no activities were added to the Accepted Programme.`, 'ce_not_shown', [],
+        'Show the compensation event work as separate activities, referenced to the CE and linked into the programme logic.');
+      else if (!ce.named && ce.ref) F('minor', 'presentation', 'Compensation event activities not referenced', `${ce.added} activities were added to the Accepted Programme but none refer to ${ce.ref} in their name or ID.`, null, [], `Name or code the new activities with the CE reference (${ce.ref}).`);
+      if (ce.unlinked.length) F('major', 'logic', 'Compensation event activities not linked', `${ce.unlinked.length} of the compensation event activities have no predecessor or no successor, so their effect on planned Completion is not shown by the logic.`, 'ce_impact_not_demonstrated', ce.unlinked.map(x => work.find(a => a.code === x.code)).filter(Boolean),
+        'Link the compensation event activities into the programme logic.');
+      if (ce.quotedDelay != null && ce.delay != null && Math.abs(ce.quotedDelay - ce.delay) > 1) F('major', 'dates', 'Quoted delay does not match the programme', `The quotation claims ${ce.quotedDelay} days' delay to planned Completion, but the programme shows planned Completion moving ${ce.delay} days (${comparison.plannedCompletionWas} to ${comparison.plannedCompletionNow}).`, 'ce_impact_not_demonstrated', [],
+        `Make the quoted delay agree with the change in planned Completion shown on the programme (clause ${cl.delay || '63.5'}).`);
+      if (ce.delay > 0 && !noLogic && ce.activities.length && !ce.onCriticalPath.length && !ce.driving.length) F('major', 'logic', 'Delay not shown to be caused by the compensation event', `Planned Completion moves ${ce.delay} days, but none of the compensation event activities are linked through to planned Completion with zero float (or on the critical path). The delay appears to come from other changes.`, 'ce_impact_not_demonstrated', [],
+        'Show how the compensation event activities drive planned Completion, or remove the delay from the quotation.');      if (ce.delay > 0 && noLogic) F('minor', 'logic', 'Cause of delay cannot be verified from a PDF', `Planned Completion moves ${ce.delay} days. Without the logic it cannot be confirmed that the compensation event causes this.`, null, [], 'Ask for the native file to confirm the compensation event drives the delay.');
+      const unrelated = [];
+      const n = (k, one, many) => `${k} ${k === 1 ? one : many}`;
+      if (ce.otherDurationCount) unrelated.push(`${n(ce.otherDurationCount, 'other activity', 'other activities')} changed duration`);
+      if (ce.removedCount) unrelated.push(`${n(ce.removedCount, 'activity was', 'activities were')} removed`);
+      if (ce.otherLogicCount) unrelated.push(`${n(ce.otherLogicCount, 'logic link', 'logic links')} not involving the compensation event changed`);
+      if (ce.actualsChangedCount) unrelated.push(`${n(ce.actualsChangedCount, 'activity has', 'activities have')} different actual dates`);
+      if (unrelated.length) F('major', 'progress_and_change', 'Changes not caused by the compensation event', `Compared with the Accepted Programme, ${U_join(unrelated)}. A programme with a quotation should show only the alterations caused by the compensation event (clause ${cl.quote || '62.2'}).`, 'ce_unrelated_changes', (ce.otherDurations || []).map(x => work.find(a => a.code === x.code)).filter(Boolean),
+        'Remove changes that are not caused by the compensation event, or explain why each is a consequence of it.');
+      if (ce.dataDateChanged) F('minor', 'progress_and_change', 'Data date differs from the Accepted Programme', `The data date is ${dd}; the Accepted Programme's is ${ce.acceptedDataDate}. Progress updates belong in a revised programme under clause 32, not in the quotation programme.`, null, [], 'Base the quotation programme on the Accepted Programme current at the dividing date.');
+      if (ce.activities.length && !ce.tra) F('minor', 'float_and_risk', 'No time risk allowance for the compensation event', `No time risk allowance is identified for the compensation event work. The assessment should allow for matters with a significant chance of occurring (clause ${cl.risk || '63.8'}).`, null, [], 'Consider whether a time risk allowance is needed for the compensation event work and show it.');
+    }
+    // General programme weaknesses are comments here: they are matters for the next revised programme under
+    // clause 32, not reasons for a revised quotation. The time-effect checks above cover what the quotation relies on.
+    for (const f of findings) {
+      if (f.ground && f.ground.startsWith('ce_')) continue;
+      f.ground = null;
+      if (f.severity === 'critical' || f.severity === 'major') f.severity = 'minor';
+    }
+  }
+
   for (const w of prog.warnings || []) F('observation', 'presentation', 'File note', w, null);
 
   const sevRank = { critical: 0, major: 1, minor: 2, observation: 3 };
@@ -354,7 +486,7 @@ function analyse(prog, projectIn, meta = {}, accepted = null, docsIn = []) {
     },
     metrics, dateChecks, indicators: ind,
     criticalPath: path.map(ref),
-    comparison, findings, verdict,
+    comparison, findings, verdict, ce, logicAvailable: !noLogic, source: prog.source,
     documents: { list: docs.list, contractData: docs.contractData, scope: docs.scope, narrative: narr, scopeApplied: project.scope, effectiveDates: project.dates }
   };
 }

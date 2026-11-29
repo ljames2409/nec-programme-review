@@ -2,8 +2,7 @@
 // Web version: the same checks as the desktop app, run entirely in the browser.
 // Stands in for the local server: answers the app's /api/... calls from IndexedDB, so programmes and
 // projects never leave the user's browser.
-const { parseXer } = require('../src/parsers/xer');
-const { parseMspXml } = require('../src/parsers/mspxml');
+const { parseProgrammeBytes, displayName } = require('../src/parsers/bytes');
 const { analyse } = require('../src/analysis');
 const { framework, CONTRACTS } = require('../src/contracts');
 const { newProject } = require('../src/project');
@@ -55,12 +54,42 @@ const del = (store, id) => tx(store, 'readwrite', s => s.delete(id));
 // ---------- programmes ----------
 function readProgramme(name, bytes) {
   const ext = String(name).toLowerCase().split('.').pop();
-  if (ext === 'xer') return parseXer(bytes);
-  if (ext === 'xml') return parseMspXml(bytes);
-  if (ext === 'mpp') throw new Error('The web version can\'t open .mpp files. In MS Project use File > Save As and choose XML Format, then upload the .xml.');
-  if (ext === 'pdf') throw new Error('A PDF can\'t be checked. Ask for the native file (P6 .xer or MS Project .xml).');
-  if (ext === 'pp') throw new Error('Asta .pp files can\'t be read. Ask for a P6 .xer or MS Project .xml export.');
-  throw new Error('Upload the programme as P6 .xer or MS Project .xml.');
+  if (ext === 'mpp') throw new Error('The web version can\'t open .mpp files. In MS Project use File > Save As and choose XML Format (or print to PDF), then upload that.');
+  if (ext === 'pdf') throw new Error('Add the PDF through the app so its activity table can be read.');
+  if (ext === 'pp') throw new Error('Asta .pp files can\'t be read. Ask for a P6 .xer or MS Project .xml export, or a PDF.');
+  const p = parseProgrammeBytes(name, bytes);
+  if (!p) throw new Error('Upload the programme as P6 .xer, MS Project .xml or PDF.');
+  return p;
+}
+const progBytes = programme => new TextEncoder().encode(JSON.stringify(programme));
+
+const contractSummary = fw => ({ key: fw.key, label: fw.label, short: fw.short, terms: fw.terms, clauses: fw.clauses, items: fw.items, revisedItems: fw.revisedItems, reasons: fw.reasons, ceItems: fw.ceItems, ceReasons: fw.ceReasons, notes: fw.notes });
+
+// The earlier programme to compare with. Revised and clause 62.2 programmes default to the Accepted Programme.
+async function earlierProgramme(p, body, meta) {
+  let c = body.compareTo;
+  if (c === undefined) c = p.accepted && (meta.type === 'revised' || meta.type === 'ce') ? { kind: 'accepted' } : null;
+  if (!c || !c.kind || c.kind === 'none') return null;
+  if (c.kind === 'accepted') {
+    if (!p.accepted) throw new Error('No Accepted Programme has been added to this project.');
+    const f = await get('files', p.accepted.id);
+    if (!f) throw new Error('The Accepted Programme file is missing. Please add it again.');
+    return { programme: readProgramme(f.name, f.bytes), compare: { kind: 'accepted', name: displayName(p.accepted.name), label: 'the Accepted Programme' } };
+  }
+  if (c.kind === 'review') {
+    const r = await get('reviews', c.id);
+    const f = r && await get('files', `prog-${r.id}`);
+    if (!f) throw new Error('That earlier review has no stored programme (reviews made before this version can\'t be compared with).');
+    return { programme: readProgramme(f.name, f.bytes), compare: { kind: 'review', name: r.programme.name, label: `the programme reviewed on ${r.createdAt.slice(0, 10)} (${r.programme.name})` } };
+  }
+  if (c.kind === 'file') {
+    const f = await get('files', c.fileId);
+    if (!f) throw new Error('The earlier programme file was not found. Please add it again.');
+    const programme = readProgramme(f.name, f.bytes);
+    await del('files', f.id);
+    return { programme, compare: { kind: 'file', name: displayName(f.name), label: displayName(f.name) } };
+  }
+  throw new Error('Unknown comparison');
 }
 
 const reviewSummary = r => ({ id: r.id, createdAt: r.createdAt, meta: r.meta, programme: r.programme, verdict: r.verdict });
@@ -84,24 +113,24 @@ async function runReview(p, body) {
   const file = await get('files', body.programmeFileId);
   if (!file) throw new Error('Programme file not found. Please add it again.');
   const programme = readProgramme(file.name, file.bytes);
-  let accepted = null;
   const notes = [];
-  if (p.accepted && meta.type === 'revised') {
-    const af = await get('files', p.accepted.id);
-    try { accepted = af ? readProgramme(af.name, af.bytes) : null; } catch (e) { notes.push(`The Accepted Programme could not be read: ${e.message}`); }
-  }
+  let earlier = null;
+  try { earlier = await earlierProgramme(p, body, meta); } catch (e) { notes.push(`The earlier programme could not be read: ${e.message}`); }
+  const compare = earlier?.compare || null;
   const narratives = (body.narrativeDocs || []).map(n => ({ label: 'Narrative', name: n.name, pages: n.pages || [] }));
-  const analysis = analyse(programme, p, { ...meta, sourceFormat: programme.source }, accepted, [...await loadDocs(p), ...narratives]);
+  const analysis = analyse(programme, p, { ...meta, sourceFormat: programme.source, compareLabel: compare?.label, clauses: fw.clauses.ce }, earlier?.programme || null, [...await loadDocs(p), ...narratives]);
+  const id = uid();
   const review = {
-    id: uid(), projectId: p.id, createdAt: new Date().toISOString(), meta,
-    contract: { key: fw.key, label: fw.label, short: fw.short, terms: fw.terms, clauses: fw.clauses, items: fw.items, revisedItems: fw.revisedItems, reasons: fw.reasons, notes: fw.notes },
+    id, projectId: p.id, createdAt: new Date().toISOString(), meta,
+    contract: contractSummary(fw),
     project: { name: p.name, ref: p.ref, client: p.client, contractor: p.contractor, acceptorName: p.acceptorName, mainOption: p.mainOption || analysis.documents.contractData?.found.mainOption, dates: analysis.documents.effectiveDates, secondary: p.secondary, scope: analysis.documents.scopeApplied || {} },
-    programme: { name: file.name, source: programme.source, dataDate: programme.dataDate || null, activities: programme.activities.length, relationships: programme.relationships.length, warnings: programme.warnings || [] },
-    accepted: accepted ? { name: p.accepted.name } : null,
+    programme: { name: displayName(file.name), source: programme.source, dataDate: programme.dataDate || null, activities: programme.activities.length, relationships: programme.relationships.length, logicAvailable: !programme.logicUnavailable, warnings: programme.warnings || [] },
+    compare, accepted: compare?.kind === 'accepted' ? { name: compare.name } : null,
     analysis, notes, verdict: analysis.verdict
   };
   await put('reviews', review);
-  // The submitted file is only needed for this review.
+  // Keep the programme as read (so later submissions can be compared with it), not the uploaded file.
+  await put('files', { id: `prog-${id}`, name: `${id}.prog.json`, bytes: progBytes(programme) });
   await del('files', file.id);
   return review;
 }
@@ -133,7 +162,7 @@ async function request(method, url, body) {
     return p;
   }
   if (!b && method === 'DELETE') {
-    for (const r of (await all('reviews')).filter(r => r.projectId === id)) await del('reviews', r.id);
+    for (const r of (await all('reviews')).filter(r => r.projectId === id)) { await del('reviews', r.id); await del('files', `prog-${r.id}`); }
     if (p.accepted) await del('files', p.accepted.id);
     for (const d of p.documents || []) await del('files', d.id);
     await del('projects', id);
@@ -150,6 +179,8 @@ async function request(method, url, body) {
       p.accepted = { ...f, summary: { source: prog.source, activities: prog.activities.length, dataDate: prog.dataDate } };
       await put('projects', p);
     } else {
+      const prog = readProgramme(name, bytes); // report a bad file straight away
+      f.summary = { source: prog.source, activities: prog.activities.length, dataDate: prog.dataDate };
       await put('files', { ...f, bytes });
     }
     return f;
@@ -172,6 +203,17 @@ async function request(method, url, body) {
     const r = prepare(p, await loadDocs(p));
     return { contractData: r.contractData, scope: r.scope ? { derived: r.scope.derived, count: r.scope.total } : null };
   }
+  if (b === 'accepted' && method === 'POST') {
+    const r = await get('reviews', body.reviewId);
+    const f = r && await get('files', `prog-${r.id}`);
+    if (!f) throw new Error('That review has no stored programme.');
+    const nf = { id: uid(), name: `${r.programme.name}.prog.json`, size: f.bytes.length, added: new Date().toISOString() };
+    await put('files', { ...nf, bytes: f.bytes });
+    if (p.accepted) await del('files', p.accepted.id);
+    p.accepted = { ...nf, summary: { source: r.programme.source, activities: r.programme.activities, dataDate: r.programme.dataDate }, fromReview: r.id };
+    await put('projects', p);
+    return projectWithReviews(id);
+  }
   if (b === 'accepted' && method === 'DELETE') {
     if (p.accepted) await del('files', p.accepted.id);
     p.accepted = null; await put('projects', p);
@@ -189,7 +231,7 @@ async function request(method, url, body) {
     if (!r) throw new Error('Review not found');
     return r;
   }
-  if (b === 'reviews' && c && method === 'DELETE') { await del('reviews', c); return { ok: true }; }
+  if (b === 'reviews' && c && method === 'DELETE') { await del('reviews', c); await del('files', `prog-${c}`); return { ok: true }; }
   throw new Error('Not found');
 }
 

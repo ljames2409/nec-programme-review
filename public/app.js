@@ -38,7 +38,7 @@
 
   // ---------- server (desktop) or in-browser engine (web version) ----------
   const WEB = !!window.LocalAPI;
-  const FORMATS = WEB ? 'P6 .xer · MS Project .xml' : 'P6 .xer · MS Project .mpp / .xml';
+  const FORMATS = WEB ? 'P6 .xer · MS Project .xml · PDF' : 'P6 .xer · MS Project .mpp / .xml · PDF';
   async function api(method, url, body, raw) {
     if (WEB) return window.LocalAPI.request(method, url, body);
     const r = await fetch(url, {
@@ -64,7 +64,10 @@
   const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
   const size = n => n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
   const terms = () => S.state.contracts[S.p.contract] || {};
-  const freshReview = () => ({ file: null, narratives: [], meta: { type: S.p?.accepted || S.p?.reviews?.length ? 'revised' : 'first', reference: '', submittedDate: today(), narrative: false, implementedCEs: '' } });
+  const freshReview = () => {
+    const type = S.p?.accepted || S.p?.reviews?.length ? 'revised' : 'first';
+    return { file: null, narratives: [], compare: defaultCompare(type), meta: { type, reference: '', submittedDate: today(), narrative: false, implementedCEs: '', ceRef: '', dividingDate: '', quotedDelay: '' } };
+  };
 
   async function loadState() { S.state = await api('GET', '/api/state'); }
   async function openProject(id) {
@@ -108,15 +111,59 @@
       <p>Check a Contractor's programme against the contract and its documents, and get a detailed acceptance report with a draft response. ${WEB ? 'Your projects and documents stay in this browser and are never uploaded.' : 'Everything runs on this PC.'}</p>
       <button class="btn primary big" data-action="new-project">Set up a project</button>
       <div class="features">
-        <div><span class="ic">${ICON.scale}</span><b>Clause 31.3 grounds</b><span>Reasons tied to the contract</span></div>
+        <div><span class="ic">${ICON.scale}</span><b>Clauses 31, 32 and 62.2</b><span>First, revised and CE quotation programmes</span></div>
         <div><span class="ic">${ICON.doc}</span><b>Contract documents</b><span>Contract Data and Scope read for you</span></div>
-        <div><span class="ic">${ICON.check}</span><b>14 schedule checks</b><span>Logic, float, critical path</span></div>
+        <div><span class="ic">${ICON.check}</span><b>P6, MS Project or PDF</b><span>Compared with any earlier programme</span></div>
       </div></div>`;
   }
 
   const fld = (label, control) => `<label class="fld"><span>${label}</span>${control}</label>`;
   const fileRow = (f, action, i = '') => `<div class="file"><span class="ext">${esc(f.name.split('.').pop())}</span><span class="nm" title="${esc(f.name)}">${esc(f.name)}</span><span class="meta">${f.pagesCount != null ? `${f.pagesCount} pages` : size(f.size)}</span><button class="icon" data-action="${action}" data-i="${i}" title="Remove">✕</button></div>`;
   const head = (icon, title, sub = '') => `<div class="ph"><span class="ic">${ICON[icon]}</span><div><h2>${title}</h2>${sub ? `<p>${sub}</p>` : ''}</div></div>`;
+
+  const TYPE_LABEL = { first: 'First programme', revised: 'Revised programme', ce: 'CE quotation programme' };
+
+  // What the submission is compared with: the Accepted Programme, the programme from an earlier review, or another file.
+  function vCompare() {
+    const p = S.p, nr = S.nr, c = nr.compare || { kind: 'none' };
+    const val = c.kind === 'review' ? `review:${c.id}` : c.kind;
+    const revs = p.reviews.filter(r => r.programme);
+    const opt = (v, l) => `<option value="${esc(v)}"${val === v ? ' selected' : ''}>${esc(l)}</option>`;
+    const sel = `<select id="cmpSel">
+      ${opt('none', 'Nothing (review this programme on its own)')}
+      ${p.accepted ? opt('accepted', `The Accepted Programme · ${p.accepted.name.replace(/\.(pdfprog|prog)\.json$/i, '')}`) : ''}
+      ${revs.length ? `<optgroup label="Programme from an earlier review">${revs.map(r => opt(`review:${r.id}`, `${r.meta?.reference || r.programme.name} · ${fd(r.createdAt.slice(0, 10))}`)).join('')}</optgroup>` : ''}
+      ${opt('file', 'Another programme file…')}
+    </select>`;
+    const need = nr.meta.type === 'ce' ? 'A quotation programme is checked against the Accepted Programme current at the dividing date.'
+      : nr.meta.type === 'revised' ? 'Shows what has changed: dates, durations, logic, float and progress.' : 'Optional: compare with a draft or earlier issue.';
+    let extra = '';
+    if (c.kind === 'file') {
+      extra = c.file ? fileRow(c.file, 'clear-cmp-file')
+        : S.cmpBusy ? `<div class="drop slim busy"><span class="spinner sm"></span> ${esc(S.cmpBusy)}</div>`
+        : `<div class="drop slim" data-drop="compare">Drop the earlier programme · ${FORMATS}<input type="file" hidden accept=".xer,.xml,.mpp,.pdf"></div>`;
+    }
+    return `<div class="sub-title">Compare with <span class="faint">${need}</span></div>
+      <div class="cmp-row">${sel}<button class="btn small ghost" data-action="pick-accepted" title="Set the project's Accepted Programme from a file">${p.accepted ? 'Change Accepted Programme' : 'Add Accepted Programme'}</button>
+      <input type="file" id="acceptedFile" hidden accept=".xer,.xml,.mpp,.pdf"></div>${extra}
+      ${nr.meta.type === 'ce' && c.kind === 'none' ? `<div class="warnline">${ICON.info} Without the Accepted Programme the tool can't tell which changes the compensation event caused.</div>` : ''}`;
+  }
+  function defaultCompare(type) {
+    const p = S.p;
+    if (type === 'first') return { kind: 'none' };
+    if (p?.accepted) return { kind: 'accepted' };
+    const last = p?.reviews?.find(r => r.programme);
+    return last && type === 'revised' ? { kind: 'review', id: last.id } : { kind: 'none' };
+  }
+
+  // A PDF programme is read here in the browser: its text and positions are turned into a file the checks can read.
+  async function programmeFile(file, onMsg) {
+    if (!/\.pdf$/i.test(file.name)) return file;
+    onMsg('Reading the PDF…');
+    const layout = await Docs.layout(file, onMsg);
+    return new File([JSON.stringify(layout)], `${file.name}.pdfprog.json`, { type: 'application/json' });
+  }
+  const shown = f => f && ({ ...f, name: f.name.replace(/\.(pdfprog|prog)\.json$/i, '') });
 
   function vReview() {
     const p = S.p, nr = S.nr, t = terms();
@@ -125,30 +172,39 @@
     const hasCD = docs.some(d => d.label === 'Contract Data'), hasScope = docs.some(d => d.label === 'Scope');
     const hist = p.reviews.map(r => `<button data-action="open-review" data-id="${r.id}">
       <span class="t">${esc(r.meta?.reference || r.programme?.name || 'Programme')}</span>
-      <span class="pill ${r.verdict}">${esc(Report.VERDICT[r.verdict]?.label || r.verdict)}</span>
-      <span class="s">${fd(r.createdAt.slice(0, 10))} · ${r.meta?.type === 'revised' ? 'Revised' : 'First'} ${esc(t.doc || 'programme')}</span></button>`).join('');
+      <span class="pill ${r.verdict}">${esc(Report.verdictLabel(r))}</span>
+      <span class="s">${fd(r.createdAt.slice(0, 10))} · ${esc(TYPE_LABEL[r.meta?.type] || 'First programme')}${p.accepted?.fromReview === r.id ? ' · <b>Accepted Programme</b>' : ''}</span></button>`).join('');
 
     let form;
-    if (!nr.file) {
+    if (S.progBusy) {
+      form = `<div class="drop big busy"><span class="spinner"></span><b>${esc(S.progBusy)}</b></div>`;
+    } else if (!nr.file) {
       form = `<div class="drop big" data-drop="programme"><span class="drop-ic">${ICON.upload}</span><b>Drop the programme here</b>or click to choose · ${FORMATS}<input type="file" hidden accept=".xer,.xml,.mpp,.pdf,.pp"></div>`;
     } else {
-      const acc = p.accepted;
+      const type = nr.meta.type;
+      const seg = (v, l, c) => `<button data-action="nr-type" data-v="${v}" class="${type === v ? 'on' : ''}">${l}<small>${c}</small></button>`;
       form = `${fileRow(nr.file, 'clear-file')}
-        <div class="seg block"><button data-action="nr-type" data-v="first" class="${nr.meta.type === 'first' ? 'on' : ''}">First programme · cl. 31</button><button data-action="nr-type" data-v="revised" class="${nr.meta.type === 'revised' ? 'on' : ''}">Revised programme · cl. 32</button></div>
+        ${nr.file.summary ? `<div class="readnote">${ICON.check} Read ${nr.file.summary.activities} activities${nr.file.summary.dataDate ? ` · data date ${fd(nr.file.summary.dataDate)}` : ''}${nr.file.summary.source === 'pdf' ? ' · from the PDF printout (no logic links)' : ''}</div>` : ''}
+        <div class="seg block three">${seg('first', 'First', `${esc(t.doc || 'programme')} · cl. 31`)}${seg('revised', 'Revised', `${esc(t.doc || 'programme')} · cl. 32`)}${seg('ce', 'CE quotation', `${esc(t.doc || 'programme')} · cl. 62.2`)}</div>
         <div class="grid two">
-          ${fld('Reference', `<input data-nr="reference" value="${esc(nr.meta.reference)}" placeholder="e.g. Programme 12 rev A">`)}
+          ${fld('Reference', `<input data-nr="reference" value="${esc(nr.meta.reference)}" placeholder="${type === 'ce' ? 'e.g. CE 14 quotation programme' : 'e.g. Programme 12 rev A'}">`)}
           ${fld('Date submitted', `<input type="date" data-nr="submittedDate" value="${esc(nr.meta.submittedDate)}">`)}
         </div>
+        ${type === 'ce' ? `<div class="ce-box">
+          <div class="sub-title">Compensation event</div>
+          <div class="grid three">
+            ${fld('CE reference', `<input data-nr="ceRef" value="${esc(nr.meta.ceRef || '')}" placeholder="e.g. CE 14">`)}
+            ${fld('Dividing date', `<input type="date" data-nr="dividingDate" value="${esc(nr.meta.dividingDate || '')}">`)}
+            ${fld('Delay quoted (days)', `<input type="number" data-nr="quotedDelay" value="${esc(nr.meta.quotedDelay ?? '')}" placeholder="to planned Completion">`)}
+          </div>
+          <p class="hint">The dividing date is when the instruction was given, or when the event was notified. The quotation programme should be the Accepted Programme current at that date, altered only for this event.</p>
+        </div>` : ''}
+        ${vCompare()}
         <div class="sub-title">Narrative or method statement <span class="faint">optional · read and checked</span></div>
         ${nr.narratives.length ? `<div class="files">${nr.narratives.map((f, i) => fileRow(f, 'clear-narr', i)).join('')}</div>` : ''}
         ${S.docBusy === 'Narrative' ? '<div class="drop slim busy"><span class="spinner sm"></span> Reading…</div>' : `<div class="drop slim" data-drop="narrative">Drop the narrative here · PDF or Word<input type="file" hidden multiple accept=".pdf,.docx,.txt"></div>`}
         ${!nr.narratives.length ? `<label class="chk"><input type="checkbox" data-nr-check="narrative" ${nr.meta.narrative ? 'checked' : ''}> A narrative was submitted but I haven't added it</label>` : ''}
-        ${nr.meta.type === 'revised' ? `
-          ${fld('Compensation events implemented since the last acceptance', `<input data-nr="implementedCEs" value="${esc(nr.meta.implementedCEs)}" placeholder="Optional, e.g. CE-12, CE-15">`)}
-          <div class="accepted">${acc
-            ? `<span class="muted">Compared with the Accepted Programme</span><span class="nm">${esc(acc.name)}</span><button class="btn small ghost" data-action="pick-accepted">Change</button>`
-            : `<span class="muted">No Accepted Programme to compare with.</span><button class="btn small ghost" data-action="pick-accepted">Add one</button>`}
-            <input type="file" id="acceptedFile" hidden accept=".xer,.xml,.mpp"></div>` : ''}
+        ${type === 'revised' ? fld('Compensation events implemented since the last acceptance', `<input data-nr="implementedCEs" value="${esc(nr.meta.implementedCEs)}" placeholder="Optional, e.g. CE-12, CE-15">`) : ''}
         <button class="btn primary big wide" data-action="run">Run review</button>`;
     }
     const docChips = `<div class="chips">
@@ -240,7 +296,9 @@
     try { if (!S.review || S.review.id !== rid) S.review = await api('GET', `/api/projects/${S.p.id}/reviews/${rid}`); }
     catch (e) { main.innerHTML = `<div class="narrow"><div class="panel">${esc(e.message)}</div></div>`; return; }
     main.innerHTML = `<div class="reviewbar no-print"><button class="btn ghost" data-action="back">← Back</button><span class="sp"></span>
-      <button class="btn ghost" data-action="delete-review">Delete</button><button class="btn" data-action="copy-response">Copy response</button><button class="btn primary" data-action="print">Save as PDF</button></div>
+      <button class="btn ghost" data-action="delete-review">Delete</button>
+      ${S.review.programmeFile || WEB ? (S.p.accepted?.fromReview === S.review.id ? '<span class="tag-ok">Accepted Programme</span>' : '<button class="btn ghost" data-action="set-accepted" title="Use this programme as the Accepted Programme for later reviews">Set as Accepted Programme</button>') : ''}
+      <button class="btn" data-action="copy-response">Copy response</button><button class="btn primary" data-action="print">Save as PDF</button></div>
       <div class="paper-wrap">${Report.render(S.review)}</div>`;
     window.scrollTo(0, 0);
   }
@@ -260,6 +318,11 @@
       return;
     }
     if (el.id === 'acceptedFile' && el.files[0]) return setAccepted(el.files[0]);
+    if (el.id === 'cmpSel') {
+      const v = el.value;
+      S.nr.compare = v.startsWith('review:') ? { kind: 'review', id: v.slice(7) } : { kind: v };
+      return render();
+    }
     if (el.dataset.path) {
       const v = el.type === 'checkbox' ? el.checked : el.type === 'number' ? (el.value === '' ? null : +el.value) : el.type === 'date' ? (el.value || null) : el.value;
       setPath(S.p, el.dataset.path, v);
@@ -290,12 +353,18 @@
   }
   async function handleDrop(zone, files) {
     const kind = zone.dataset.drop;
-    if (kind === 'programme') {
+    if (kind === 'programme' || kind === 'compare') {
       const file = files[0];
-      if (/\.(pdf|pp)$/i.test(file.name)) return toast(/\.pp$/i.test(file.name) ? 'Asta .pp files can\'t be read. Ask for a P6 .xer or MS Project export.' : `A PDF can't be checked. Ask for the native file (${FORMATS}).`);
-      if (WEB && /\.mpp$/i.test(file.name)) return toast('The web version can\'t open .mpp files. In MS Project use File > Save As and choose XML Format, then add the .xml.');
-      zone.innerHTML = `<b>Adding…</b>${esc(file.name)}`;
-      try { S.nr.file = await upload(file, 'upload'); } catch (e) { toast(e.message); }
+      if (/\.pp$/i.test(file.name)) return toast('Asta .pp files can\'t be read. Ask for a P6 .xer or MS Project export, or print the programme to PDF.');
+      if (WEB && /\.mpp$/i.test(file.name)) return toast('The web version can\'t open .mpp files. In MS Project use File > Save As and choose XML Format (or print to PDF), then add that.');
+      const busyKey = kind === 'programme' ? 'progBusy' : 'cmpBusy';
+      const msg = m => { S[busyKey] = m; render(); };
+      S[busyKey] = 'Adding…'; render();
+      try {
+        const f = shown({ ...await upload(await programmeFile(file, msg), 'upload'), size: file.size });
+        if (kind === 'programme') S.nr.file = f; else S.nr.compare = { kind: 'file', file: f, fileId: f.id };
+      } catch (e) { toast(e.message); }
+      S[busyKey] = null;
       return render();
     }
     const label = kind === 'narrative' ? 'Narrative' : zone.dataset.label;
@@ -312,7 +381,12 @@
   }
   async function setAccepted(file) {
     toast('Saving the Accepted Programme…');
-    try { await upload(file, 'accepted'); const nr = S.nr; await openProject(S.p.id); S.nr = nr; toast('Accepted Programme saved.'); } catch (e) { toast(e.message); }
+    try {
+      await upload(await programmeFile(file, () => {}), 'accepted');
+      const nr = S.nr; await openProject(S.p.id); S.nr = nr;
+      if (S.nr.compare?.kind === 'none' && S.nr.meta.type !== 'first') S.nr.compare = { kind: 'accepted' };
+      toast('Accepted Programme saved.');
+    } catch (e) { toast(e.message); }
     render();
   }
 
@@ -320,8 +394,24 @@
     tab: async el => { S.tab = el.dataset.tab; location.hash = ''; if (S.tab === 'project' && !S.cd) await loadContractData(); render(); },
     theme: () => toggleTheme(),
     'new-project': () => newProjectModal(),
-    'nr-type': el => { S.nr.meta.type = el.dataset.v; render(); },
+    'nr-type': el => {
+      const was = S.nr.meta.type; S.nr.meta.type = el.dataset.v;
+      // Move to the usual comparison for the new type unless the user picked one.
+      const dflt = defaultCompare(was);
+      if (!S.nr.compare || (S.nr.compare.kind === dflt.kind && S.nr.compare.id === dflt.id)) S.nr.compare = defaultCompare(el.dataset.v);
+      render();
+    },
     'clear-file': () => { S.nr.file = null; render(); },
+    'clear-cmp-file': () => { S.nr.compare = { kind: 'file' }; render(); },
+    'set-accepted': async () => {
+      if (!confirm('Make the programme from this review the Accepted Programme for this project? Later reviews will compare with it.')) return;
+      try {
+        await api('POST', `/api/projects/${S.p.id}/accepted`, { reviewId: S.review.id });
+        const nr = S.nr; await openProject(S.p.id); S.nr = nr;
+        if (S.nr.compare?.kind !== 'file') S.nr.compare = defaultCompare(S.nr.meta.type);
+        renderReview(S.review.id); toast('Set as the Accepted Programme.');
+      } catch (e) { toast(e.message); }
+    },
     'clear-narr': el => { S.nr.narratives.splice(+el.dataset.i, 1); render(); },
     'pick-accepted': () => document.getElementById('acceptedFile').click(),
     'add-row': el => { (S.p.dates[el.dataset.key] = S.p.dates[el.dataset.key] || []).push({ ref: '', description: '', date: null }); save(); render(); },
@@ -367,7 +457,11 @@
   async function runReview() {
     S.busy = true; render();
     try {
-      const body = { programmeFileId: S.nr.file.id, meta: { ...S.nr.meta, narrative: S.nr.meta.narrative || S.nr.narratives.length > 0 }, narrativeDocs: S.nr.narratives.map(n => ({ name: n.name, pages: n.pages })) };
+      const c = S.nr.compare || { kind: 'none' };
+      if (c.kind === 'file' && !c.fileId) throw new Error('Add the earlier programme file, or choose something else to compare with.');
+      const meta = { ...S.nr.meta, narrative: S.nr.meta.narrative || S.nr.narratives.length > 0 };
+      if (meta.type !== 'ce') { delete meta.ceRef; delete meta.dividingDate; delete meta.quotedDelay; }
+      const body = { programmeFileId: S.nr.file.id, compareTo: c.kind === 'file' ? { kind: 'file', fileId: c.fileId } : c, meta, narrativeDocs: S.nr.narratives.map(n => ({ name: n.name, pages: n.pages })) };
       const { jobId } = await api('POST', `/api/projects/${S.p.id}/reviews`, body);
       for (;;) {
         await new Promise(r => setTimeout(r, 600));

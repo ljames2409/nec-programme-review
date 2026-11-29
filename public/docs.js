@@ -71,5 +71,25 @@
     throw new Error(`${file.name}: upload PDF, Word (.docx) or text files.`);
   }
 
-  g.Docs = { extract };
+  // A PDF programme: every piece of text with its position, so the activity table can be rebuilt.
+  async function layout(file, onProgress) {
+    const lib = await loadPdfJs();
+    const task = lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) });
+    const doc = await task.promise;
+    const r = v => Math.round(v * 10) / 10;
+    const pages = [];
+    let chars = 0;
+    for (let i = 1; i <= doc.numPages; i++) {
+      const tc = await (await doc.getPage(i)).getTextContent();
+      const items = tc.items.filter(t => t.str && t.str.trim()).map(t => ({ s: t.str, x: r(t.transform[4]), y: r(t.transform[5]), w: r(t.width) }));
+      chars += items.length;
+      pages.push({ items });
+      if (onProgress && i % 5 === 0) onProgress(`Reading page ${i} of ${doc.numPages}…`);
+    }
+    try { await task.destroy(); } catch { /* best effort */ }
+    if (!chars) throw new Error(`${file.name} has no readable text (it may be a scanned image). Ask for a PDF printed from the planning software, or the native file.`);
+    return { name: file.name, pages };
+  }
+
+  g.Docs = { extract, layout };
 })(window);

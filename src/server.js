@@ -9,6 +9,7 @@ const { analyse } = require('./analysis');
 const { framework, CONTRACTS } = require('./contracts');
 const { uid } = require('./util');
 const { prepare } = require('./documents');
+const { displayName } = require('./parsers/bytes');
 
 const VERSION = '1.0.0';
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
@@ -45,32 +46,65 @@ async function runReview(job, project, reqBody) {
   if (!progFile) throw new Error('Programme file not found');
   job.message = 'Reading the programme…';
   const { programme } = await readProgramme(store.filePath(p.id, progFile.file), progFile.name);
-  if (!programme) throw new Error('A PDF can\'t be checked: its logic, float and dates aren\'t readable. Ask the Contractor for the native file (P6 .xer or MS Project .mpp / .xml).');
 
-  let accepted = null;
-  if (p.accepted && meta.type === 'revised') {
-    job.message = 'Reading the Accepted Programme…';
+  // The earlier programme to compare with: the Accepted Programme, the programme from an earlier review, or another file.
+  const cmpReq = compareRequest(reqBody, meta, p);
+  let earlier = null, compare = null;
+  if (cmpReq) {
+    job.message = 'Reading the earlier programme…';
     try {
-      const a = await readProgramme(store.filePath(p.id, p.accepted.file), p.accepted.name);
-      accepted = a.programme;
-    } catch (e) { job.notes.push(`The Accepted Programme could not be read: ${e.message}`); }
+      const src = earlierSource(p, cmpReq);
+      earlier = (await readProgramme(store.filePath(p.id, src.file), src.fileName)).programme;
+      compare = { kind: cmpReq.kind, name: displayName(src.name), label: src.label };
+    } catch (e) { job.notes.push(`The earlier programme could not be read: ${e.message}`); }
   }
 
   job.message = 'Checking the programme…';
   const narratives = (reqBody.narrativeDocs || []).map(n => ({ label: 'Narrative', name: n.name, pages: n.pages || [] }));
-  const analysis = analyse(programme, p, { ...meta, sourceFormat: programme.source }, accepted, [...loadDocs(p), ...narratives]);
+  const analysis = analyse(programme, p, { ...meta, sourceFormat: programme.source, compareLabel: compare?.label, clauses: fw.clauses.ce }, earlier, [...loadDocs(p), ...narratives]);
 
+  const id = uid();
+  // Keep the programme as read, so later submissions can be compared with it.
+  const kept = store.saveFile(p.id, `${id}.prog.json`, Buffer.from(JSON.stringify(programme)));
   const review = {
-    id: uid(), createdAt: new Date().toISOString(), meta,
-    contract: { key: fw.key, label: fw.label, short: fw.short, terms: fw.terms, clauses: fw.clauses, items: fw.items, revisedItems: fw.revisedItems, reasons: fw.reasons, notes: fw.notes },
+    id, createdAt: new Date().toISOString(), meta,
+    contract: contractSummary(fw),
     project: { name: p.name, ref: p.ref, client: p.client, contractor: p.contractor, acceptorName: p.acceptorName, mainOption: p.mainOption || analysis.documents.contractData?.found.mainOption, dates: analysis.documents.effectiveDates, secondary: p.secondary, scope: analysis.documents.scopeApplied || {} },
-    programme: { name: progFile.name, source: programme.source, dataDate: programme.dataDate || null, activities: programme.activities.length, relationships: programme.relationships.length, warnings: programme.warnings || [] },
-    accepted: accepted ? { name: p.accepted.name } : null,
+    programme: { name: displayName(progFile.name), source: programme.source, dataDate: programme.dataDate || null, activities: programme.activities.length, relationships: programme.relationships.length, logicAvailable: !programme.logicUnavailable, warnings: programme.warnings || [] },
+    programmeFile: kept.file,
+    compare, accepted: compare?.kind === 'accepted' ? { name: compare.name } : null,
     analysis, notes: job.notes,
     verdict: analysis.verdict
   };
   store.saveReview(p.id, review);
   return review;
+}
+
+const contractSummary = fw => ({ key: fw.key, label: fw.label, short: fw.short, terms: fw.terms, clauses: fw.clauses, items: fw.items, revisedItems: fw.revisedItems, reasons: fw.reasons, ceItems: fw.ceItems, ceReasons: fw.ceReasons, notes: fw.notes });
+
+// What to compare with. Revised and clause 62.2 programmes default to the Accepted Programme.
+function compareRequest(reqBody, meta, p) {
+  const c = reqBody.compareTo;
+  if (c === undefined) return p.accepted && (meta.type === 'revised' || meta.type === 'ce') ? { kind: 'accepted' } : null;
+  if (!c || !c.kind || c.kind === 'none') return null;
+  return c;
+}
+function earlierSource(p, c) {
+  if (c.kind === 'accepted') {
+    if (!p.accepted) throw new Error('No Accepted Programme has been added to this project.');
+    return { file: p.accepted.file, fileName: p.accepted.name, name: p.accepted.name, label: 'the Accepted Programme' };
+  }
+  if (c.kind === 'review') {
+    const r = store.getReview(p.id, c.id);
+    if (!r || !r.programmeFile) throw new Error('That earlier review has no stored programme (reviews made before this version can\'t be compared with).');
+    return { file: r.programmeFile, fileName: r.programmeFile, name: r.programme.name, label: `the programme reviewed on ${r.createdAt.slice(0, 10)} (${r.programme.name})` };
+  }
+  if (c.kind === 'file') {
+    const f = p._files[c.fileId];
+    if (!f) throw new Error('The earlier programme file was not found.');
+    return { file: f.file, fileName: f.name, name: f.name, label: displayName(f.name) };
+  }
+  throw new Error('Unknown comparison');
 }
 
 async function api(req, res, parts, query) {
@@ -112,6 +146,13 @@ async function api(req, res, parts, query) {
         p.accepted.summary = r.programme ? { source: r.programme.source, activities: r.programme.activities.length, dataDate: r.programme.dataDate } : { source: 'pdf' };
       } catch (e) { p.accepted.summary = { error: e.message }; }
     } else {
+      // Read it now (except .mpp, which needs MS Project and is slow) so a bad file is reported straight away.
+      if (!/\.mpp$/i.test(name)) {
+        try {
+          const r = await readProgramme(store.filePath(id, f.file), f.name);
+          f.summary = { source: r.programme.source, activities: r.programme.activities.length, dataDate: r.programme.dataDate };
+        } catch (e) { store.deleteFile(id, f.file); return send(res, 400, { error: e.message }); }
+      }
       p.uploads = (p.uploads || []).filter(u => Date.now() - Date.parse(u.added) < 7 * 864e5);
       p.uploads.push(f);
     }
@@ -135,6 +176,17 @@ async function api(req, res, parts, query) {
     const r = prepare(p, loadDocs(p));
     return send(res, 200, { contractData: r.contractData, scope: r.scope ? { derived: r.scope.derived, count: r.scope.total } : null });
   }
+  if (b === 'accepted' && req.method === 'POST') {
+    // Make the programme from a review the Accepted Programme.
+    const { reviewId } = await json(req);
+    const r = store.getReview(id, reviewId);
+    if (!r || !r.programmeFile) return send(res, 400, { error: 'That review has no stored programme.' });
+    const f = store.saveFile(id, `${r.programme.name}.prog.json`, fs.readFileSync(store.filePath(id, r.programmeFile)));
+    if (p.accepted) store.deleteFile(id, p.accepted.file);
+    p.accepted = { ...f, summary: { source: r.programme.source, activities: r.programme.activities, dataDate: r.programme.dataDate }, fromReview: r.id };
+    store.saveProject(p);
+    return send(res, 200, { ...p, reviews: store.listReviews(id) });
+  }
   if (b === 'accepted' && req.method === 'DELETE') {
     if (p.accepted) store.deleteFile(id, p.accepted.file);
     p.accepted = null; store.saveProject(p);
@@ -154,7 +206,12 @@ async function api(req, res, parts, query) {
     const r = store.getReview(id, c);
     return r ? send(res, 200, r) : send(res, 404, { error: 'Review not found' });
   }
-  if (b === 'reviews' && c && req.method === 'DELETE') { store.deleteReview(id, c); return send(res, 200, { ok: true }); }
+  if (b === 'reviews' && c && req.method === 'DELETE') {
+    const r = store.getReview(id, c);
+    if (r?.programmeFile) store.deleteFile(id, r.programmeFile);
+    store.deleteReview(id, c);
+    return send(res, 200, { ok: true });
+  }
   return send(res, 404, { error: 'Not found' });
 }
 

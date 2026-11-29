@@ -31,11 +31,30 @@ const REASONS = [
   { id: 'not_compliant_with_scope', text: 'It does not comply with the {scope}' }
 ];
 
+// Programme submitted with a compensation event quotation (clause 62.2), and how its time effect is assessed.
+const CE_ITEMS = [
+  { id: '62.2-based', group: 'Quotation programme', text: 'Is based on the {accepted} current at the dividing date' },
+  { id: '62.2-alterations', group: 'Quotation programme', text: 'Shows the alterations to the {accepted} caused by the compensation event (clause {quote})' },
+  { id: '62.2-linked', group: 'Quotation programme', text: 'Shows the compensation event work as activities linked into the programme logic' },
+  { id: '62.2-only', group: 'Quotation programme', text: 'Contains no changes that are not caused by the compensation event' },
+  { id: 'ce-completion', group: 'Time assessment', text: 'Shows the effect on planned Completion, which is how delay to the Completion Date is assessed (clause {delay})' },
+  { id: 'ce-keydates', group: 'Time assessment', text: 'Shows the effect on the planned dates for meeting Key Dates (clause {delay})' },
+  { id: 'ce-risk', group: 'Time assessment', text: 'Includes time risk allowances for matters with a significant chance of occurring (clause {risk})' }
+];
+const CE_REASONS = [
+  { id: 'ce_not_based_on_accepted', text: 'It is not based on the {accepted} current at the dividing date' },
+  { id: 'ce_not_shown', text: 'It does not show the alterations caused by the compensation event' },
+  { id: 'ce_unrelated_changes', text: 'It includes changes that are not caused by the compensation event' },
+  { id: 'ce_impact_not_demonstrated', text: 'It does not demonstrate the time effect in the quotation' }
+];
+const CE_NEC4 = { quote: '62.2', reply: '62.3', revise: '62.4', delay: '63.5', risk: '63.8', assess: '64.1', noAccepted: '64.2' };
+
 const CONTRACTS = {
   ECC4: {
     label: 'NEC4 Engineering and Construction Contract', short: 'NEC4 ECC',
     terms: { acceptor: 'Project Manager', submitter: 'Contractor', client: 'Client', scope: 'Scope', doc: 'programme', accepted: 'Accepted Programme', starting: 'starting date', things: 'Plant and Materials', equipment: 'Plant' },
     clauses: { first: '31.1', contents: '31.2', reply: '31.3', revised: '32.1', interval: '32.2', retention: '50.5', deemed: '31.3' },
+    ce: CE_NEC4,
     options: ['A', 'B', 'C', 'D', 'E', 'F'],
     deemedAcceptance: true,
     notes: [
@@ -48,6 +67,7 @@ const CONTRACTS = {
     label: 'NEC3 Engineering and Construction Contract', short: 'NEC3 ECC',
     terms: { acceptor: 'Project Manager', submitter: 'Contractor', client: 'Employer', scope: 'Works Information', doc: 'programme', accepted: 'Accepted Programme', starting: 'starting date', things: 'Plant and Materials', equipment: 'Equipment' },
     clauses: { first: '31.1', contents: '31.2', reply: '31.3', revised: '32.1', interval: '32.2', retention: '50.3' },
+    ce: { quote: '62.2', reply: '62.3', revise: '62.4', delay: '63.3', risk: '63.6', assess: '64.1', noAccepted: '64.2' },
     options: ['A', 'B', 'C', 'D', 'E', 'F'],
     deemedAcceptance: false,
     notes: [
@@ -59,6 +79,7 @@ const CONTRACTS = {
     label: 'NEC4 Engineering and Construction Subcontract', short: 'NEC4 ECS',
     terms: { acceptor: 'Contractor', submitter: 'Subcontractor', client: 'Contractor', scope: 'Scope', doc: 'programme', accepted: 'Accepted Programme', starting: 'starting date', things: 'Plant and Materials', equipment: 'Plant' },
     clauses: { first: '31.1', contents: '31.2', reply: '31.3', revised: '32.1', interval: '32.2', retention: '50.5' },
+    ce: CE_NEC4,
     options: ['A', 'B', 'C', 'D', 'E'],
     deemedAcceptance: true,
     notes: ['Under clause 31.3 the Contractor replies within the period for reply, either accepting the programme or giving reasons for not accepting it.']
@@ -67,6 +88,7 @@ const CONTRACTS = {
     label: 'NEC4 Term Service Contract', short: 'NEC4 TSC',
     terms: { acceptor: 'Service Manager', submitter: 'Contractor', client: 'Client', scope: 'Scope', doc: 'plan', accepted: 'Accepted Plan', starting: 'starting date', things: 'Plant and Materials', equipment: 'Plant' },
     clauses: { first: '31.1', contents: '31.2', reply: '31.3', revised: '32.1', interval: '32.2' },
+    ce: CE_NEC4,
     options: ['A', 'C', 'E'],
     deemedAcceptance: true,
     notes: ['Under the TSC the Contractor submits a plan rather than a programme. Check the clause references below against the contract in use; the plan may have no Completion Date or critical path in the ECC sense.']
@@ -75,6 +97,7 @@ const CONTRACTS = {
     label: 'NEC4 Professional Service Contract', short: 'NEC4 PSC',
     terms: { acceptor: 'Client', submitter: 'Consultant', client: 'Client', scope: 'Scope', doc: 'programme', accepted: 'Accepted Programme', starting: 'starting date', things: 'information', equipment: 'people' },
     clauses: { first: '31.1', contents: '31.2', reply: '31.3', revised: '32.1', interval: '32.2' },
+    ce: CE_NEC4,
     options: ['A', 'C', 'E', 'G'],
     deemedAcceptance: true,
     notes: ['Professional service programmes are judged on the order and timing of the services, information needed from the Client and Others, and the people resourcing each stage.']
@@ -89,11 +112,12 @@ function fill(text, terms) {
 function framework(project) {
   const c = CONTRACTS[project.contract] || CONTRACTS.ECC4;
   const terms = { ...c.terms, ...(project.acceptorRole ? { acceptor: project.acceptorRole } : {}) };
-  const map = items => items.map(i => ({ ...i, text: fill(i.text, terms) }));
+  const map = items => items.map(i => ({ ...i, text: fill(i.text, { ...terms, ...c.ce }) }));
   return {
-    key: project.contract, label: c.label, short: c.short, terms, clauses: c.clauses, options: c.options,
+    key: project.contract, label: c.label, short: c.short, terms, clauses: { ...c.clauses, ce: c.ce }, options: c.options,
     deemedAcceptance: c.deemedAcceptance, notes: c.notes,
-    items: map(BASE_ITEMS), revisedItems: map(REVISED_ITEMS), reasons: map(REASONS)
+    items: map(BASE_ITEMS), revisedItems: map(REVISED_ITEMS), reasons: map(REASONS),
+    ceItems: map(CE_ITEMS), ceReasons: map(CE_REASONS)
   };
 }
 

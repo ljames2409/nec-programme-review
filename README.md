@@ -22,15 +22,25 @@ Every push to `main` republishes the web version automatically (see `.github/wor
 1. Drop in the submitted programme. Supported formats:
    - Primavera P6 .xer
    - MS Project .xml
-   - MS Project .mpp, converted automatically by the copy of MS Project installed on the PC
-2. Choose first (clause 31) or revised (clause 32).
-3. Add the programme narrative or method statement if there is one. It is checked for what it covers, such as time risk allowances, resources, and delays and recovery.
-4. For a revised programme, add the Accepted Programme to compare against.
+   - MS Project .mpp, converted automatically by the copy of MS Project installed on the PC (desktop only)
+   - **PDF** printed from P6, MS Project or Asta. The activity table (IDs, names, durations, dates, float) is read from the PDF text in your browser. A PDF has no logic links, so those checks show as N/A; a scanned (image) PDF can't be read.
+2. Choose the type of submission:
+   - **First** programme for acceptance (clause 31)
+   - **Revised** programme (clause 32)
+   - **CE quotation** programme (clause 62.2): enter the CE reference, the dividing date and the delay quoted.
+3. Choose what to **compare with**:
+   - the Accepted Programme
+   - the programme from any earlier review
+   - another programme file (any format, including PDF)
+   - nothing
+
+   Revised and CE programmes default to the Accepted Programme. Any review can be made the Accepted Programme with **Set as Accepted Programme**.
+4. Add the programme narrative or method statement if there is one. It is checked for what it covers, such as time risk allowances, resources, and delays and recovery.
 5. Click **Run review**.
 
 Switch between light and dark mode with the sun/moon button, top right.
 
-PDF and Asta .pp files can't be checked; ask for the native file.
+Asta .pp files can't be read; ask for a P6 or MS Project export, or a PDF.
 
 ### The report
 It covers:
@@ -40,9 +50,19 @@ It covers:
 - the contract documents: Contract Data compared with the project information, the Scope's programme requirements, and what the narrative covers
 - the clause 31.2 (and 32.1) checklist
 - schedule checks: logic, leads and lags, constraints, float, durations, invalid dates and the critical path
-- changes since the Accepted Programme
+- changes compared with the earlier programme: planned Completion, moved milestones, the largest date changes, activities added and removed, duration changes, float erosion, changed actual dates and work behind plan
 - findings, each with an action, and the actions required before resubmission
 - a draft response to the Contractor
+
+For a **CE quotation programme** (clause 62.2), the report instead checks:
+- that it is based on the Accepted Programme current at the dividing date
+- that it shows the event's activities, linked into the logic
+- that it contains no changes unrelated to the event
+- that the delay quoted matches the change in planned Completion (clause 63.5, NEC3 63.3) and that the event drives it
+- the effect on Key Dates
+- time risk allowances (clause 63.8, NEC3 63.6)
+
+The recommendation is either that the programme supports the quotation, or that a revised quotation should be instructed with reasons (clauses 62.3 and 62.4). General programme points become comments for the next revised programme, not reasons to reject the quotation.
 
 Use **Save as PDF** to print it, or **Copy response** to paste it into CEMAR.
 
@@ -59,8 +79,8 @@ npm run build:web   # web: builds ./site (try it with: node scripts/serve-web.js
 ```
 
 ## Code layout
-- `src/parsers/`: readers for P6 .xer and MS Project XML (`convert.js` turns .mpp into XML through MS Project)
-- `src/analysis.js`: schedule checks, contract date checks, Accepted Programme comparison and findings
+- `src/parsers/`: readers for P6 .xer, MS Project XML and PDF programmes (`pdfprog.js` rebuilds the activity table from the PDF text positions; `convert.js` turns .mpp into XML through MS Project)
+- `src/analysis.js`: schedule checks, contract date checks, comparison with an earlier programme, clause 62.2 checks and findings
 - `src/contracts.js`: what each NEC contract requires of a programme (clauses paraphrased)
 - `src/server.js`, `src/store.js`, `src/main.js`: the local server and storage, and the .exe entry point
 - `public/`: the app (`app.js`) and the report (`report.js`), shared by both versions

@@ -20,8 +20,23 @@
     not_practicable: 'Plans not practicable',
     missing_required_information: 'Does not show information the contract requires',
     not_realistic: 'Does not represent the plans realistically',
-    not_compliant_with_scope: 'Does not comply with the Scope'
+    not_compliant_with_scope: 'Does not comply with the Scope',
+    ce_not_based_on_accepted: 'Not based on the Accepted Programme',
+    ce_not_shown: 'Compensation event not shown',
+    ce_unrelated_changes: 'Changes not caused by the event',
+    ce_impact_not_demonstrated: 'Time effect not demonstrated'
   };
+  const isCE = r => r.meta?.type === 'ce';
+  // Verdict wording: a quotation programme either supports the quotation or a revised quotation is needed.
+  const CE_VERDICT = {
+    accept: { label: 'Supports the quotation', cls: 'v-accept' },
+    accept_with_comments: { label: 'Supports the quotation, with comments', cls: 'v-comments' },
+    do_not_accept: { label: 'Instruct a revised quotation', cls: 'v-reject' }
+  };
+  const verdictOf = r => (isCE(r) ? CE_VERDICT : VERDICT)[r.verdict] || VERDICT.do_not_accept;
+  const TYPE = { first: 'First programme', revised: 'Revised programme', ce: 'CE quotation programme' };
+  const ceRef = r => r.meta.ceRef || r.analysis.ce?.ref || 'the compensation event';
+  const cmpName = c => c?.label || 'the earlier programme';
   const STATUS = {
     ok: ['OK', 'c-ok'], shown: ['Shown', 'c-ok'], partly_shown: ['Partly shown', 'c-warn'], concern: ['Concern', 'c-warn'],
     non_compliant: ['Non-compliant', 'c-bad'], not_shown: ['Not shown', 'c-bad'], not_applicable: ['N/A', 'c-na'], cannot_verify: ['Check', 'c-na']
@@ -29,6 +44,34 @@
   const chip = s => { const [l, c] = STATUS[s] || [s, 'c-na']; return `<span class="chip ${c}">${esc(l)}</span>`; };
   const SEV = { critical: ['Critical', 'c-bad'], major: ['Major', 'c-bad'], minor: ['Minor', 'c-warn'], observation: ['Note', 'c-na'] };
   const sev = s => { const [l, c] = SEV[s] || [s, 'c-na']; return `<span class="chip ${c}">${l}</span>`; };
+
+  // Clause 62.2: what the programme submitted with a quotation should show.
+  function ceChecklist(r) {
+    const a = r.analysis, ce = a.ce || {}, c = a.comparison, items = r.contract.ceItems || [];
+    const keyDates = (r.project.dates?.keyDates || []).length;
+    const unrelatedN = (ce.otherDurationCount || 0) + (ce.removedCount || 0) + (ce.otherLogicCount || 0) + (ce.actualsChangedCount || 0);
+    const acts = (ce.activities || []).slice(0, 4).map(x => `${x.code} ${x.name}`).join('; ');
+    const st = {
+      '62.2-based': !ce.hasBaseline ? ['cannot_verify', 'No Accepted Programme was compared with, so this cannot be checked.']
+        : ce.dataDateChanged ? ['concern', `Compared with ${cmpName(c)}. The data date has changed (${plain(ce.acceptedDataDate)} to ${plain(a.stats.dataDate)}), which suggests it has been updated for progress rather than based on the programme current at the dividing date.`]
+        : ['shown', `Compared with ${cmpName(c)}${ce.acceptedDataDate ? ` (data date ${plain(ce.acceptedDataDate)})` : ''}; ${c?.matched || 0} activities matched.`],
+      '62.2-alterations': ce.activities?.length ? ['shown', `${plural(ce.activities.length, 'activity')} for the event (${ce.named} referenced to ${ceRef(r)}, ${ce.added} added): ${acts}${ce.activities.length > 4 ? '…' : ''}.`]
+        : [ce.hasBaseline ? 'not_shown' : 'cannot_verify', ce.hasBaseline ? 'No activities added or referenced to the event.' : `No activities referenced to ${ceRef(r)} were found.`],
+      '62.2-linked': !a.logicAvailable ? ['cannot_verify', 'A PDF does not show logic links, so this cannot be checked.']
+        : !ce.activities?.length ? ['not_shown', 'No compensation event activities to check.']
+        : ce.unlinked.length ? ['partly_shown', `${ce.unlinked.length} of ${ce.activities.length} event activities are missing a predecessor or successor.`]
+        : ['shown', `All event activities are linked.${(ce.driving || []).length || ce.onCriticalPath.length ? ` ${Math.max((ce.driving || []).length, ce.onCriticalPath.length)} drive planned Completion.` : ' None drive planned Completion.'}`],
+      '62.2-only': !ce.hasBaseline ? ['cannot_verify', 'No Accepted Programme was compared with.']
+        : unrelatedN ? ['non_compliant', [ce.otherDurationCount && `${ce.otherDurationCount} other durations changed`, ce.removedCount && `${ce.removedCount} activities removed`, ce.otherLogicCount && `${ce.otherLogicCount} other logic changes`, ce.actualsChangedCount && `${ce.actualsChangedCount} actual dates changed`].filter(Boolean).join('; ') + '.']
+        : ['shown', 'No other changes to durations, logic or actual dates were found.'],
+      'ce-completion': ce.delay == null ? ['cannot_verify', 'Planned Completion could not be compared.']
+        : [ce.quotedDelay != null && Math.abs(ce.quotedDelay - ce.delay) > 1 ? 'concern' : 'shown', `Planned Completion ${ce.delay === 0 ? 'does not move' : `moves ${Math.abs(ce.delay)} days ${ce.delay > 0 ? 'later' : 'earlier'}`} (${plain(c.plannedCompletionWas)} to ${plain(c.plannedCompletionNow)}).${ce.quotedDelay != null ? ` The quotation claims ${ce.quotedDelay} days.` : ''}`],
+      'ce-keydates': ce.keyDateMoves?.length ? ['shown', ce.keyDateMoves.slice(0, 4).map(m => `${m.name}: ${m.moved > 0 ? '+' : ''}${m.moved} days`).join('; ') + '.']
+        : keyDates ? ['ok', 'No Key Date milestone moves.'] : ['not_applicable', 'No Key Dates in the contract.'],
+      'ce-risk': ce.tra ? ['shown', 'A time risk allowance is shown for the event work.'] : ['concern', 'No time risk allowance identified for the event work.']
+    };
+    return items.map(i => ({ item: i, status: st[i.id]?.[0] || 'cannot_verify', comment: st[i.id]?.[1] || '' }));
+  }
 
   function checklist(r) {
     const a = r.analysis, ind = a.indicators, items = [...r.contract.items, ...(r.meta.type === 'revised' ? r.contract.revisedItems : [])];
@@ -42,7 +85,8 @@
     const st = {
       '31.2-dates': [bad.length ? 'partly_shown' : 'shown', bad.length ? `Missing or not in line with the Contract Data: ${bad.map(b => b.item).join(', ')}.` : 'The contract dates entered for the project are shown.'],
       '31.2-planned': [a.stats.completionActivity ? 'shown' : 'not_shown', a.stats.completionActivity ? `${a.stats.completionActivity.code} ${a.stats.completionActivity.name}, ${plain(a.stats.plannedCompletion)}.` : 'No planned Completion milestone.'],
-      '31.2-order': [m('logic').pass && m('criticalPath').pass ? 'shown' : 'partly_shown', `${a.stats.activities} activities and ${a.stats.relationships} relationships. ${m('criticalPath').pass ? 'A continuous critical path runs to planned Completion.' : 'The critical path is broken.'}${m('logic').pass ? '' : ` ${m('logic').detail}`}`],
+      '31.2-order': a.logicAvailable === false ? ['partly_shown', `${a.stats.activities} activities with dates. A PDF does not show the logic links, so the sequence and critical path cannot be verified.`]
+        : [m('logic').pass && m('criticalPath').pass ? 'shown' : 'partly_shown', `${a.stats.activities} activities and ${a.stats.relationships} relationships. ${m('criticalPath').pass ? 'A continuous critical path runs to planned Completion.' : 'The critical path is broken.'}${m('logic').pass ? '' : ` ${m('logic').detail}`}`],
       '31.2-others': [ind.others.count ? 'shown' : 'not_shown', ind.others.count ? `${plural(ind.others.count, 'activity')}, for example ${ex('others')}.` : 'No Client, Others or third-party activities found.'],
       '31.2-conditions': [ind.keyDates.count ? 'shown' : (r.project.dates?.keyDates || []).length ? 'not_shown' : 'not_applicable', ind.keyDates.count ? ex('keyDates') : (r.project.dates?.keyDates || []).length ? 'Key Dates are in the Contract Data but no Key Date milestones were found.' : 'No Key Dates in the Contract Data.'],
       '31.2-float': [ind.floatValues.present ? 'shown' : 'not_shown', ind.floatValues.present ? 'Total float is calculated for every incomplete activity.' : 'No float values in the file.'],
@@ -54,27 +98,38 @@
       '31.2-scope': [!scopeSet ? 'cannot_verify' : scopeBad.length ? 'not_shown' : 'shown', !scopeSet ? (a.documents?.scope ? `The Scope was read but no specific format, resourcing or duration requirement was identified; see the Scope passages in "Contract documents".` : 'No Scope programme requirements are set and no Scope was provided.') : scopeBad.length ? scopeBad.map(f => f.title).join('; ') + '.' : `Meets the Scope requirements${a.documents?.scope ? ' read from the Scope document' : ' set for this project'}.`],
       '32.1-progress': [ind.actuals.count ? 'shown' : 'not_shown', `${plural(ind.actuals.count, 'activity')} with actual dates; data date ${plain(a.stats.dataDate)}.`],
       '32.1-ces': ['cannot_verify', r.meta.implementedCEs ? `Check these implemented compensation events are shown: ${r.meta.implementedCEs}` : 'No implemented compensation events were listed for this submission.'],
-      '32.1-delays': [c && (c.completionMovement > 0 || (c.bei != null && c.bei < 0.95)) ? 'cannot_verify' : 'not_applicable', c && c.completionMovement > 0 ? `Planned Completion is ${c.completionMovement} days later than in the Accepted Programme; check the narrative explains how the delay will be dealt with.` : c && c.bei != null && c.bei < 0.95 ? 'Progress is behind the Accepted Programme; check the narrative explains the recovery.' : 'No delay against the Accepted Programme identified.'],
-      '32.1-changes': [c ? 'shown' : 'cannot_verify', c ? `${c.added} activities added, ${c.removed} removed, ${c.logicAdded + c.logicRemoved} logic changes, ${c.durationChanges} duration changes.` : 'No Accepted Programme on file to compare with.']
+      '32.1-delays': [c && (c.completionMovement > 0 || (c.bei != null && c.bei < 0.95)) ? 'cannot_verify' : c ? 'not_applicable' : 'cannot_verify', c && c.completionMovement > 0 ? `Planned Completion is ${c.completionMovement} days later than in ${cmpName(c)}; check the narrative explains how the delay will be dealt with.` : c && c.bei != null && c.bei < 0.95 ? `Progress is behind ${cmpName(c)}; check the narrative explains the recovery.` : c ? `No delay against ${cmpName(c)} identified.` : 'No earlier programme was compared with.'],
+      '32.1-changes': [c ? 'shown' : 'cannot_verify', c ? `Compared with ${cmpName(c)}: ${c.added} activities added, ${c.removed} removed, ${c.logicAdded == null ? 'logic not compared (PDF)' : `${c.logicAdded + c.logicRemoved} logic changes`}, ${c.durationChanges} duration changes, ${c.movedCount} activities with different finish dates.` : 'No earlier programme was compared with.']
     };
     return items.map(i => ({ item: i, status: st[i.id]?.[0] || 'cannot_verify', comment: st[i.id]?.[1] || '' }));
   }
 
   function summary(r, reasons) {
     const a = r.analysis, s = a.stats, t = r.contract.terms, c = a.comparison;
-    const out = [];
-    out.push(`${r.project.contractor || `The ${t.submitter}`} submitted ${r.meta.reference || r.programme.name}${r.meta.revision ? ` revision ${r.meta.revision}` : ''}${r.meta.submittedDate ? ` on ${plain(r.meta.submittedDate)}` : ''} as ${r.meta.type === 'revised' ? `a revised ${t.doc} under clause ${r.contract.clauses.revised}` : `the first ${t.doc} for acceptance under clause ${r.contract.clauses.first}`}. It contains ${s.activities} activities and ${s.relationships} relationships${s.dataDate ? `, with a data date of ${plain(s.dataDate)}` : ''}.`);
+    const out = [], ce = a.ce, cc = r.contract.clauses.ce || {};
+    const as = r.meta.type === 'revised' ? `a revised ${t.doc} under clause ${r.contract.clauses.revised}`
+      : isCE(r) ? `the ${t.doc} with the quotation for ${ceRef(r)} under clause ${cc.quote || '62.2'}${ce?.dividingDate ? ` (dividing date ${plain(ce.dividingDate)})` : ''}`
+      : `the first ${t.doc} for acceptance under clause ${r.contract.clauses.first}`;
+    const pdf = a.logicAvailable === false;
+    out.push(`${r.project.contractor || `The ${t.submitter}`} submitted ${r.meta.reference || r.programme.name}${r.meta.revision ? ` revision ${r.meta.revision}` : ''}${r.meta.submittedDate ? ` on ${plain(r.meta.submittedDate)}` : ''} as ${as}. ${pdf ? `It was submitted as a PDF; ${s.activities} activities were read from the printed table${s.dataDate ? `, with a data date of ${plain(s.dataDate)}` : ''}. A PDF does not contain the logic links, so the sequence and critical path could only be checked from the dates and float shown.` : `It contains ${s.activities} activities and ${s.relationships} relationships${s.dataDate ? `, with a data date of ${plain(s.dataDate)}` : ''}.`}`);
     let p2 = s.plannedCompletion ? `Planned Completion is ${plain(s.plannedCompletion)}` : 'No planned Completion is shown';
     if (s.terminalFloat != null) p2 += s.terminalFloat >= 0 ? `, ${s.terminalFloat} days before the Completion Date of ${plain(s.completionDate)}.` : `, ${-s.terminalFloat} days after the Completion Date of ${plain(s.completionDate)}.`;
     else p2 += '.';
     const cp = a.metrics.find(m => m.id === 'criticalPath');
-    p2 += cp.pass ? ` A continuous critical path of ${a.criticalPath.length} activities runs to planned Completion.` : ' No continuous critical path to Completion could be traced.';
+    if (!pdf) p2 += cp.pass ? ` A continuous critical path of ${a.criticalPath.length} activities runs to planned Completion.` : ' No continuous critical path to Completion could be traced.';
     out.push(p2);
-    if (c) out.push(`Compared with the ${t.accepted} (${r.accepted?.name || c.acceptedName}), planned Completion has ${c.completionMovement ? `moved ${Math.abs(c.completionMovement)} days ${c.completionMovement > 0 ? 'later' : 'earlier'}` : 'not moved'}; ${c.added} activities were added, ${c.removed} removed and ${c.logicAdded + c.logicRemoved} links changed.${c.bei != null ? ` ${c.finished} of the ${c.plannedToFinish} activities due by the data date have finished.` : ''}`);
-    const failed = a.metrics.filter(m => m.threshold !== 'Informative' && !m.pass);
-    const counted = a.metrics.filter(m => m.threshold !== 'Informative');
-    out.push(`${counted.length - failed.length} of the ${counted.length} schedule checks pass${failed.length ? `; ${failed.map(m => m.label.toLowerCase()).join(', ')} ${failed.length === 1 ? 'does' : 'do'} not` : ''}.`);
-    if (reasons.length) {
+    if (isCE(r) && ce?.hasBaseline) {
+      out.push(`Against ${cmpName(c)}, ${ce.activities.length ? `${plural(ce.activities.length, 'activity')} for the event ${ce.activities.length === 1 ? 'is' : 'are'} shown` : 'no activities for the event are shown'} and planned Completion ${ce.delay ? `moves ${Math.abs(ce.delay)} days ${ce.delay > 0 ? 'later' : 'earlier'}` : 'does not move'}${ce.quotedDelay != null ? `; the quotation claims ${ce.quotedDelay} days` : ''}. Under clause ${cc.delay || '63.5'} the delay to the Completion Date is assessed as the length of time planned Completion is later than planned Completion on the Accepted Programme current at the dividing date.`);
+    } else if (c) {
+      out.push(`Compared with ${cmpName(c)}, planned Completion has ${c.completionMovement ? `moved ${Math.abs(c.completionMovement)} days ${c.completionMovement > 0 ? 'later' : 'earlier'}` : 'not moved'}; ${c.added} activities were added, ${c.removed} removed${c.logicAdded != null ? `, ${c.logicAdded + c.logicRemoved} links changed` : ''} and ${c.movedCount} incomplete activities have different finish dates.${c.bei != null ? ` ${c.finished} of the ${c.plannedToFinish} activities due by the data date have finished.` : ''}`);
+    }
+    const counted = a.metrics.filter(m => m.threshold !== 'Informative' && m.pass != null);
+    const failed = counted.filter(m => m.pass === false);
+    out.push(`${counted.length - failed.length} of the ${counted.length} schedule checks that could be run pass${failed.length ? `; ${failed.map(m => m.label.toLowerCase()).join(', ')} ${failed.length === 1 ? 'does' : 'do'} not` : ''}.`);
+    if (isCE(r)) {
+      if (reasons.length) out.push(`The ${t.doc} does not support the quotation: ${reasons.slice(0, 3).map(x => x.title.toLowerCase()).join('; ')}. The ${t.acceptor} can instruct a revised quotation under clause ${cc.reply || '62.3'}, explaining the reasons (clause ${cc.revise || '62.4'}).`);
+      else out.push(`The ${t.doc} supports the time effect in the quotation${a.findings.some(f => f.severity === 'minor') ? ', with comments' : ''}. General programme points are noted as comments; they are matters for the next revised ${t.doc} rather than reasons to reject the quotation.`);
+    } else if (reasons.length) {
       const groups = [...new Set(reasons.map(x => GROUND[x.ground]))];
       out.push(`There ${reasons.length === 1 ? 'is one reason' : `are ${reasons.length} reasons`} under clause ${r.contract.clauses.reply} for not accepting the ${t.doc} (${groups.join('; ').toLowerCase()}). The most significant ${reasons.length === 1 ? 'is' : 'are'}: ${reasons.slice(0, 3).map(x => x.title.toLowerCase()).join('; ')}.`);
     } else {
@@ -86,21 +141,25 @@
 
   function render(r) {
     const a = r.analysis, t = r.contract.terms, doc = t.doc, s = a.stats;
-    const verdict = VERDICT[r.verdict] || VERDICT.do_not_accept;
+    const verdict = verdictOf(r);
     const reasons = a.findings.filter(f => f.ground && (f.severity === 'critical' || f.severity === 'major'));
+    const ce = a.ce, cc = r.contract.clauses.ce || {};
     let n = 0;
     const H = title => `<h2><span class="num">${++n}</span>${esc(title)}</h2>`;
     let h = '';
+    const Doc = doc[0].toUpperCase() + doc.slice(1);
 
     h += `<header class="cover">
-      <div class="kicker">${r.meta.type === 'revised' ? `Revised ${doc} · clause ${r.contract.clauses.revised}` : `First ${doc} · clause ${r.contract.clauses.first}`}</div>
-      <h1>${esc(doc[0].toUpperCase() + doc.slice(1))} Acceptance Review</h1>
+      <div class="kicker">${r.meta.type === 'revised' ? `Revised ${doc} · clause ${r.contract.clauses.revised}` : isCE(r) ? `Compensation event quotation · clause ${esc(cc.quote || '62.2')}` : `First ${doc} · clause ${r.contract.clauses.first}`}${a.logicAvailable === false ? ' · read from PDF' : ''}</div>
+      <h1>${isCE(r) ? `Quotation ${esc(Doc)} Review` : `${esc(Doc)} Acceptance Review`}</h1>
       <div class="proj">${esc(r.project.ref ? `${r.project.ref} ` : '')}${esc(r.project.name)}</div>
       <table class="facts">
         <tr><td>Client</td><td>${esc(r.project.client || '–')}</td><td>Contract</td><td>${esc(r.contract.short)}${r.project.mainOption ? ` Option ${esc(r.project.mainOption)}` : ''}</td></tr>
         <tr><td>${esc(t.submitter)}</td><td>${esc(r.project.contractor || '–')}</td><td>${esc(t.acceptor)}</td><td>${esc(r.project.acceptorName || '–')}</td></tr>
         <tr><td>Submission</td><td>${esc(r.meta.reference || r.programme.name)}${r.meta.revision ? ` rev ${esc(r.meta.revision)}` : ''}</td><td>Submitted</td><td>${fd(r.meta.submittedDate)}</td></tr>
         <tr><td>File</td><td>${esc(r.programme.name)}</td><td>Data date</td><td>${fd(r.programme.dataDate)}</td></tr>
+        ${isCE(r) ? `<tr><td>Compensation event</td><td>${esc(ceRef(r))}</td><td>Dividing date</td><td>${fd(ce?.dividingDate)}</td></tr>` : ''}
+        ${r.compare || a.comparison ? `<tr><td>Compared with</td><td colspan="3">${esc(r.compare?.name || a.comparison?.acceptedName || '')}${r.compare?.kind === 'accepted' ? ` (${esc(t.accepted)})` : ''}${a.comparison?.acceptedDataDate ? `, data date ${fd(a.comparison.acceptedDataDate)}` : ''}</td></tr>` : ''}
         <tr><td>Reviewed</td><td>${fd(r.createdAt.slice(0, 10))}</td><td>Reply due</td><td>${r.meta.submittedDate ? fd(addDays(r.meta.submittedDate, 14)) : '–'}</td></tr>
       </table>
     </header>`;
@@ -108,7 +167,7 @@
     h += `<section>${H('Recommendation')}
       <div class="verdict ${verdict.cls}"><div class="vl">${verdict.label}</div><div class="vh">${esc(headline(r, reasons))}</div></div>
       ${paras(summary(r, reasons))}
-      ${reasons.length ? `<h3>Reasons for not accepting (clause ${esc(r.contract.clauses.reply)})</h3>
+      ${reasons.length ? `<h3>${isCE(r) ? `Reasons the ${esc(doc)} does not support the quotation` : `Reasons for not accepting (clause ${esc(r.contract.clauses.reply)})`}</h3>
         <table class="rt"><thead><tr><th style="width:26%">Ground</th><th>Reason</th></tr></thead><tbody>
         ${reasons.map(x => `<tr><td><b>${esc(GROUND[x.ground])}</b></td><td><b>${esc(x.title)}</b><br>${esc(x.detail)}</td></tr>`).join('')}
         </tbody></table>` : ''}
@@ -119,9 +178,11 @@
       ${tile('Completion Date', fd(s.completionDate), r.project.dates?.currentCompletionDate ? 'current' : 'Contract Data')}
       ${tile('Terminal float', s.terminalFloat == null ? '–' : `${s.terminalFloat} days`, s.terminalFloat < 0 ? 'planned late' : '', s.terminalFloat < 0 ? 'bad' : '')}
       ${tile('Activities', s.activities, `${s.complete} complete · ${s.inProgress} in progress`)}
-      ${tile('Relationships', s.relationships, '')}
+      ${a.logicAvailable === false ? tile('Source', 'PDF', 'no logic links') : tile('Relationships', s.relationships, '')}
       ${tile('Critical activities', s.critical, 'float of zero or less')}
     </div></section>`;
+
+    if (isCE(r) && ce) h += ceSection(r, H);
 
     if (a.dateChecks.length) {
       h += `<section>${H('Contract dates')}<table class="rt"><thead><tr><th style="width:24%">Item</th><th style="width:13%">Contract</th><th style="width:13%">Programme</th><th style="width:12%"></th><th>Assessment</th></tr></thead><tbody>
@@ -130,36 +191,32 @@
 
     h += documentsSection(r, H);
 
-    h += `<section>${H(`What the contract requires the ${doc} to show`)}
+    if (isCE(r)) {
+      h += `<section>${H(`What the ${doc} with a quotation should show`)}
+        <table class="rt"><thead><tr><th style="width:38%">Requirement (clauses ${esc(cc.quote || '62.2')}, ${esc(cc.delay || '63.5')} and ${esc(cc.risk || '63.8')})</th><th style="width:12%"></th><th>Comment</th></tr></thead><tbody>
+        ${ceChecklist(r).map(c => `<tr><td>${esc(c.item.text)}</td><td>${chip(c.status)}</td><td>${esc(c.comment)}</td></tr>`).join('')}
+        </tbody></table><p class="small">Clause content is paraphrased; refer to the contract for the exact wording.</p></section>`;
+    }
+    h += `<section>${H(isCE(r) ? `General ${doc} content (clause ${r.contract.clauses.contents})` : `What the contract requires the ${doc} to show`)}
+      ${isCE(r) ? `<p class="small">For information. Shortfalls here are matters for the next revised ${esc(doc)}, not reasons to reject the quotation.</p>` : ''}
       <table class="rt"><thead><tr><th style="width:38%">Requirement (clause ${r.contract.clauses.contents}${r.meta.type === 'revised' ? ` and ${r.contract.clauses.revised}` : ''})</th><th style="width:12%"></th><th>Comment</th></tr></thead><tbody>
       ${checklist(r).map(c => `<tr><td>${esc(c.item.text)}</td><td>${chip(c.status)}</td><td>${esc(c.comment)}</td></tr>`).join('')}
       </tbody></table><p class="small">Clause content is paraphrased; refer to the contract for the exact wording. "Check" items need a manual check.</p></section>`;
 
+    const resChip = m => m.threshold === 'Informative' ? '' : m.pass == null ? '<span class="chip c-na">N/A</span>' : m.pass ? '<span class="chip c-ok">Pass</span>' : '<span class="chip c-bad">Fail</span>';
     h += `<section>${H('Schedule checks')}<table class="rt"><thead><tr><th style="width:27%">Check</th><th style="width:10%">Result</th><th style="width:13%">Target</th><th style="width:9%"></th><th>Detail</th></tr></thead><tbody>
-      ${a.metrics.map(m => `<tr><td><b>${esc(m.label)}</b></td><td>${m.value == null ? '–' : esc(m.value) + esc(m.unit)}</td><td>${esc(m.threshold)}</td><td>${m.threshold === 'Informative' ? '' : m.pass ? '<span class="chip c-ok">Pass</span>' : '<span class="chip c-bad">Fail</span>'}</td><td>${esc(m.detail)}</td></tr>`).join('')}
-      </tbody></table><p class="small">Targets follow common practice (DCMA 14-point assessment). They are indicators, not contract requirements.</p></section>`;
+      ${a.metrics.map(m => `<tr><td><b>${esc(m.label)}</b></td><td>${m.value == null ? '–' : esc(m.value) + esc(m.unit)}</td><td>${esc(m.threshold)}</td><td>${resChip(m)}</td><td>${esc(m.detail)}</td></tr>`).join('')}
+      </tbody></table><p class="small">Targets follow common practice (DCMA 14-point assessment). They are indicators, not contract requirements.${a.logicAvailable === false ? ' Checks marked N/A need the logic links, which a PDF does not contain.' : ''}</p></section>`;
 
     const cp = a.criticalPath || [];
     if (cp.length) {
-      h += `<section>${H('Critical path')}<p>${cp.length} activities lie on the driving path to planned Completion, traced back through the lowest-float predecessors.</p>
+      h += `<section>${H(a.logicAvailable === false ? 'Lowest-float activities' : 'Critical path')}<p>${a.logicAvailable === false ? `Without logic links the critical path cannot be traced. These ${cp.length} incomplete activities have the lowest total float shown on the PDF.` : `${cp.length} activities lie on the driving path to planned Completion, traced back through the lowest-float predecessors.`}</p>
         <table class="rt compact"><thead><tr><th style="width:14%">ID</th><th>Activity</th><th style="width:13%">Start</th><th style="width:13%">Finish</th><th style="width:8%">Float</th></tr></thead><tbody>
         ${(cp.length > 45 ? [...cp.slice(0, 25), null, ...cp.slice(-15)] : cp).map(x => x ? `<tr><td>${esc(x.code)}</td><td>${esc(x.name)}</td><td>${fd(x.start)}</td><td>${fd(x.finish)}</td><td>${x.tf ?? '–'}</td></tr>` : `<tr><td colspan="5" class="small">… ${cp.length - 40} further activities …</td></tr>`).join('')}
         </tbody></table></section>`;
     }
 
-    const c = a.comparison;
-    if (c) {
-      h += `<section>${H(`Changes since the ${t.accepted}`)}<div class="tiles">
-        ${tile('Planned Completion', `${fd(c.plannedCompletionWas)} → ${fd(c.plannedCompletionNow)}`, c.completionMovement == null ? '' : c.completionMovement === 0 ? 'no change' : `${Math.abs(c.completionMovement)} days ${c.completionMovement > 0 ? 'later' : 'earlier'}`, c.completionMovement > 0 ? 'bad' : '')}
-        ${tile('Activities', `+${c.added} / −${c.removed}`, 'added / removed')}
-        ${tile('Logic', `+${c.logicAdded} / −${c.logicRemoved}`, 'links added / removed')}
-        ${tile('Durations changed', c.durationChanges, 'activities')}
-        ${tile('Work done to plan', c.bei ?? '–', `${c.finished} of ${c.plannedToFinish} due activities finished`, c.bei != null && c.bei < 0.95 ? 'bad' : '')}
-        ${tile('Actual dates changed', c.actualsChangedCount, 'should be 0', c.actualsChangedCount ? 'bad' : '')}
-      </div>
-      ${c.milestoneMoves.length ? `<table class="rt compact"><thead><tr><th style="width:14%">ID</th><th>Milestone</th><th style="width:14%">Was</th><th style="width:14%">Now</th><th style="width:9%">Days</th></tr></thead><tbody>
-        ${c.milestoneMoves.slice(0, 20).map(x => `<tr><td>${esc(x.code)}</td><td>${esc(x.name)}</td><td>${fd(x.was)}</td><td>${fd(x.now)}</td><td class="${x.moved > 0 ? 'neg' : ''}">${x.moved > 0 ? '+' : ''}${x.moved}</td></tr>`).join('')}</tbody></table>` : ''}</section>`;
-    }
+    if (a.comparison) h += changesSection(r, H);
 
     const findings = a.findings.filter(f => f.severity !== 'observation');
     if (findings.length) {
@@ -173,7 +230,7 @@
 
     h += `<section>${H(`Draft response to the ${t.submitter}`)}<div class="response" id="pmResponse">${paras(response(r, reasons))}</div></section>`;
 
-    const lists = a.metrics.filter(m => !m.pass && m.list.length);
+    const lists = a.metrics.filter(m => m.pass === false && m.list.length);
     if (lists.length) {
       h += `<section class="appendix"><h2>Appendix: activities flagged by the checks</h2>${lists.map(m => `<h3>${esc(m.label)} (${m.count})</h3>
         <table class="rt compact"><thead><tr><th style="width:14%">ID</th><th>Activity</th><th style="width:13%">Start</th><th style="width:13%">Finish</th><th style="width:8%">Float</th></tr></thead><tbody>
@@ -183,8 +240,60 @@
 
     const notes = [...(r.programme.warnings || []), ...(r.notes || [])];
     h += `<footer class="foot">${notes.length ? `<p>${notes.map(esc).join('<br>')}</p>` : ''}
-      <p>Prepared from automated checks of the submitted file${r.accepted ? ` and comparison with the ${esc(t.accepted)} (${esc(r.accepted.name)})` : ''}. The ${esc(t.acceptor)} remains responsible for the decision to accept or not accept the ${esc(doc)}. Contract clauses are paraphrased.</p></footer>`;
+      <p>Prepared from automated checks of the submitted file${a.comparison ? ` and comparison with ${esc(cmpName(a.comparison))}${r.compare?.name ? ` (${esc(r.compare.name)})` : ''}` : ''}. The ${esc(t.acceptor)} remains responsible for the decision ${isCE(r) ? 'on the quotation' : `to accept or not accept the ${esc(doc)}`}. Contract clauses are paraphrased.</p></footer>`;
     return `<article class="paper">${h}</article>`;
+  }
+
+  const actTable = (rows, cols) => `<table class="rt compact"><thead><tr><th style="width:14%">ID</th><th>Activity</th>${cols.map(c => `<th style="width:${c[2] || 13}%">${c[0]}</th>`).join('')}</tr></thead><tbody>
+    ${rows.map(x => `<tr><td>${esc(x.code)}</td><td>${esc(x.name)}</td>${cols.map(c => `<td${c[3] ? ` class="${c[3](x)}"` : ''}>${c[1](x)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  const signed = v => `${v > 0 ? '+' : ''}${v}`;
+  const more = (shown, total) => (total > shown ? `<p class="small">Showing ${shown} of ${total}.</p>` : '');
+
+  // Clause 62.2: the compensation event as it appears in the programme.
+  function ceSection(r, H) {
+    const a = r.analysis, ce = a.ce, c = a.comparison, cc = r.contract.clauses.ce || {};
+    const mismatch = ce.quotedDelay != null && ce.delay != null && Math.abs(ce.quotedDelay - ce.delay) > 1;
+    let h = `<section>${H(`Compensation event ${ceRef(r)}`)}<div class="tiles">
+      ${tile('Event activities', ce.activities.length, `${ce.named} referenced · ${ce.added} added`, ce.activities.length ? '' : 'bad')}
+      ${tile('Delay shown', ce.delay == null ? '–' : `${signed(ce.delay)} days`, 'change in planned Completion', ce.delay > 0 ? 'bad' : '')}
+      ${tile('Delay quoted', ce.quotedDelay == null ? '–' : `${signed(ce.quotedDelay)} days`, mismatch ? 'does not match the programme' : ce.quotedDelay == null ? 'not entered' : 'matches the programme', mismatch ? 'bad' : '')}
+      ${tile('Driving Completion', a.logicAvailable === false ? '–' : new Set([...ce.onCriticalPath, ...(ce.driving || [])].map(x => x.code)).size, a.logicAvailable === false ? 'needs logic (PDF)' : 'event activities', a.logicAvailable !== false && ce.delay > 0 && !ce.onCriticalPath.length && !(ce.driving || []).length ? 'bad' : '')}
+    </div>
+    <p>Under clause ${esc(cc.delay || '63.5')}, the delay to the Completion Date is assessed as the length of time that, due to the compensation event, planned Completion is later than planned Completion on the ${esc(r.contract.terms.accepted)} current at the dividing date. Key Dates are assessed in the same way using the planned dates for meeting their Conditions. ${!ce.hasBaseline ? `With no ${esc(r.contract.terms.accepted)} to compare with, the ${esc(r.contract.terms.acceptor)} may need to assess the event (clause ${esc(cc.assess || '64.1')}).` : ''}</p>`;
+    if (ce.activities.length) h += `<h3>Activities for the event</h3>${actTable(ce.activities.slice(0, 40), [['Start', x => fd(x.start)], ['Finish', x => fd(x.finish)], ['Float', x => x.tf ?? '–', 8]])}${more(Math.min(40, ce.activities.length), ce.activities.length)}`;
+    if (ce.keyDateMoves?.length) h += `<h3>Key Dates and Sections</h3>${actTable(ce.keyDateMoves, [['Was', x => fd(x.was)], ['Now', x => fd(x.now)], ['Days', x => signed(x.moved), 9, x => (x.moved > 0 ? 'neg' : '')]])}`;
+    if (ce.otherDurations?.length) h += `<h3>Other duration changes (not referenced to the event)</h3>${actTable(ce.otherDurations.slice(0, 25), [['Was', x => `${x.was}d`, 10], ['Now', x => `${x.now}d`, 10]])}${more(Math.min(25, ce.otherDurations.length), ce.otherDurationCount)}`;
+    if (ce.removed?.length) h += `<h3>Activities removed</h3>${actTable(ce.removed.slice(0, 25), [['Finish', x => fd(x.finish)]])}${more(Math.min(25, ce.removed.length), ce.removedCount)}`;
+    return h + '</section>';
+  }
+
+  // Everything that changed against the earlier programme.
+  function changesSection(r, H) {
+    const a = r.analysis, c = a.comparison;
+    const noLogic = c.logicAdded == null;
+    let h = `<section>${H(`Changes compared with ${cmpName(c)}`)}
+      <p class="small">${esc(r.compare?.name || c.acceptedName || '')}${c.acceptedDataDate ? `, data date ${fd(c.acceptedDataDate)}` : ''}. Activities matched by ID (or by name where IDs differ): ${c.matched}.</p>
+      <div class="tiles">
+      ${tile('Planned Completion', `${fd(c.plannedCompletionWas)} → ${fd(c.plannedCompletionNow)}`, c.completionMovement == null ? '' : c.completionMovement === 0 ? 'no change' : `${Math.abs(c.completionMovement)} days ${c.completionMovement > 0 ? 'later' : 'earlier'}`, c.completionMovement > 0 ? 'bad' : '')}
+      ${tile('Activities', `+${c.added} / −${c.removed}`, 'added / removed')}
+      ${tile('Logic', noLogic ? '–' : `+${c.logicAdded} / −${c.logicRemoved}`, noLogic ? 'not in a PDF' : 'links added / removed')}
+      ${tile('Finish dates moved', c.movedCount, `${c.slippedCount} later · ${c.improvedCount} earlier`)}
+      ${tile('Durations changed', c.durationChanges, 'activities')}
+      ${tile('Float eroded', c.floatErodedCount ?? 0, 'activities with less float', c.floatErodedCount ? 'bad' : '')}
+      ${r.meta.type === 'ce' ? '' : tile('Work done to plan', c.bei ?? '–', c.bei == null ? 'nothing was due' : `${c.finished} of ${c.plannedToFinish} due activities finished`, c.bei != null && c.bei < 0.95 ? 'bad' : '')}
+      ${tile('Actual dates changed', c.actualsChangedCount, 'should be 0', c.actualsChangedCount ? 'bad' : '')}
+    </div>`;
+    if (c.milestoneMoves.length) h += `<h3>Milestones that moved</h3>${actTable(c.milestoneMoves.slice(0, 25), [['Was', x => fd(x.was)], ['Now', x => fd(x.now)], ['Days', x => signed(x.moved), 9, x => (x.moved > 0 ? 'neg' : '')]])}`;
+    const acts = c.moves.filter(m => !m.milestone);
+    if (acts.length) h += `<h3>Largest changes to finish dates</h3>${actTable(acts.slice(0, 25), [['Was', x => fd(x.was)], ['Now', x => fd(x.now)], ['Days', x => signed(x.moved), 9, x => (x.moved > 0 ? 'neg' : '')]])}${more(Math.min(25, acts.length), c.movedCount - c.milestoneMoves.length)}`;
+    if (c.addedList.length) h += `<h3>Activities added (${c.added})</h3>${actTable(c.addedList.slice(0, 30), [['Start', x => fd(x.start)], ['Finish', x => fd(x.finish)]])}${more(Math.min(30, c.addedList.length), c.added)}`;
+    if (c.removedList.length) h += `<h3>Activities removed (${c.removed})</h3>${actTable(c.removedList.slice(0, 30), [['Start', x => fd(x.start)], ['Finish', x => fd(x.finish)]])}${more(Math.min(30, c.removedList.length), c.removed)}`;
+    if (c.durationList.length) h += `<h3>Duration changes (${c.durationChanges})</h3>${actTable(c.durationList.slice(0, 30), [['Was', x => `${x.was}d`, 10], ['Now', x => `${x.now}d`, 10], ['Change', x => signed(Math.round((x.now - x.was) * 10) / 10), 10]])}${more(Math.min(30, c.durationList.length), c.durationChanges)}`;
+    const eroded = (c.floatChanges || []).filter(x => x.now < x.was);
+    if (eroded.length) h += `<h3>Float eroded</h3>${actTable(eroded.slice(0, 25), [['Was', x => `${x.was}d`, 10], ['Now', x => `${x.now}d`, 10], ['Change', x => signed(Math.round((x.now - x.was) * 10) / 10), 10, () => 'neg']])}${more(Math.min(25, eroded.length), c.floatErodedCount)}`;
+    if (c.actualsChanged.length) h += `<h3>Actual dates changed</h3>${actTable(c.actualsChanged.slice(0, 25), [['Was (start / finish)', x => esc(x.was), 22], ['Now (start / finish)', x => esc(x.now), 22]])}`;
+    if (r.meta.type !== 'ce' && c.missedList?.length) h += `<h3>Due by the data date but not finished</h3>${actTable(c.missedList.slice(0, 25), [['Now forecast to finish', x => fd(x.finish), 18]])}`;
+    return h + '</section>';
   }
 
   // What the contract documents contributed to the review.
@@ -241,6 +350,11 @@
   function addDays(d, n) { const x = new Date(Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) + n * 864e5); return x.toISOString().slice(0, 10); }
   function headline(r, reasons) {
     const t = r.contract.terms;
+    if (isCE(r)) {
+      if (r.verdict === 'do_not_accept') return `The ${t.doc} does not support the quotation for ${ceRef(r)}: ${plural(reasons.length, 'reason')}.`;
+      if (r.verdict === 'accept_with_comments') return `The ${t.doc} supports the time effect in the quotation. There are comments on the ${t.doc}.`;
+      return `The ${t.doc} supports the time effect in the quotation.`;
+    }
     if (r.verdict === 'do_not_accept') return `The ${t.doc} should not be accepted: ${plural(reasons.length, 'reason')} under clause ${r.contract.clauses.reply}.`;
     if (r.verdict === 'accept_with_comments') return `The ${t.doc} can be accepted. There are comments for the ${t.submitter} to address in the next revision.`;
     return `The ${t.doc} can be accepted. No issues were found.`;
@@ -252,11 +366,20 @@
     const minors = r.analysis.findings.filter(f => f.severity === 'minor' && f.recommendation);
     const sign = `Regards,\n${r.project.acceptorName || t.acceptor}\n${t.acceptor}`;
     const head = `${r.project.contractor || t.submitter}\n\n${r.project.ref ? `${r.project.ref} ` : ''}${r.project.name}: ${t.doc} ${ref}`;
+    if (isCE(r)) {
+      const cc = c.ce || {}, ce = r.analysis.ce || {}, ev = ceRef(r);
+      const ceHead = `${r.project.contractor || t.submitter}\n\n${r.project.ref ? `${r.project.ref} ` : ''}${r.project.name}: quotation for ${ev}, ${t.doc} ${ref}`;
+      const comments = minors.length ? `\n\nComments on the ${t.doc} (to be addressed in the next revised ${t.doc}):\n\n${minors.map(x => `- ${x.title}: ${x.recommendation}`).join('\n')}` : '';
+      if (r.verdict === 'do_not_accept') {
+        return `${ceHead}\n\nIn accordance with clause ${cc.reply || '62.3'}, the ${t.acceptor} instructs the ${t.submitter} to submit a revised quotation for ${ev}. As required by clause ${cc.revise || '62.4'}, the reasons are explained below. The ${t.doc} submitted with the quotation${r.meta.submittedDate ? ` (received ${plain(r.meta.submittedDate)})` : ''} does not show the alterations to the ${t.accepted} caused by the compensation event in a way that supports the quotation (clause ${cc.quote || '62.2'}):\n\n${reasons.map((x, i) => `${i + 1}. ${GROUND[x.ground] || 'Reason'}: ${x.title}. ${x.detail}${x.recommendation ? ` ${x.recommendation}` : ''}`).join('\n')}\n\nThe revised quotation should include a ${t.doc} based on the ${t.accepted} current at the dividing date${ce.dividingDate ? ` (${plain(ce.dividingDate)})` : ''}, showing only the alterations caused by the compensation event, with the delay to planned Completion assessed under clause ${cc.delay || '63.5'}.${comments}\n\n${sign}`;
+      }
+      return `${ceHead}\n\nThe ${t.acceptor} has reviewed the ${t.doc} submitted with the quotation for ${ev}${r.meta.submittedDate ? ` (received ${plain(r.meta.submittedDate)})` : ''}. It shows the alterations to the ${t.accepted} caused by the compensation event, and supports ${ce.delay ? `a change to planned Completion of ${ce.delay} days` : 'no change to planned Completion'} (clause ${cc.delay || '63.5'}). This review covers the ${t.doc} only; the reply to the quotation under clause ${cc.reply || '62.3'} also takes account of the assessment of the Prices.${comments}\n\n${sign}`;
+    }
     if (r.verdict === 'do_not_accept') {
       return `${head}\n\nIn accordance with clause ${c.reply}, the ${t.acceptor} does not accept the ${t.doc}${when}, for the following reasons:\n\n${reasons.map((x, i) => `${i + 1}. ${GROUND[x.ground]}: ${x.title}. ${x.detail}${x.recommendation ? ` ${x.recommendation}` : ''}`).join('\n')}${minors.length ? `\n\nThe following should also be addressed in the revised ${t.doc}:\n\n${minors.map(x => `- ${x.title}: ${x.recommendation}`).join('\n')}` : ''}\n\nPlease submit a revised ${t.doc} for acceptance which addresses these points within the period required by the contract.\n\n${sign}`;
     }
     return `${head}\n\nIn accordance with clause ${c.reply}, the ${t.acceptor} accepts the ${t.doc}${when}.${minors.length ? `\n\nPlease address the following in the next revised ${t.doc}:\n\n${minors.map(x => `- ${x.title}: ${x.recommendation}`).join('\n')}` : ''}\n\n${sign}`;
   }
 
-  g.Report = { render, VERDICT, fd, esc };
+  g.Report = { render, VERDICT, verdictLabel: r => verdictOf(r).label, TYPE, fd, esc };
 })(window);
