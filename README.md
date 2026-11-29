@@ -3,7 +3,7 @@
 Checks a contractor's programme against an NEC contract and produces a detailed acceptance report.
 
 There are two ways to use it:
-- **Web version:** https://ljames2409.github.io/Programme-Review/
+- **Web version:** https://ljames2409.github.io/nec-programme-review/
   - It runs entirely in your browser. Projects and programmes are stored in that browser only and are never uploaded.
   - .mpp files must be saved as XML in MS Project first.
 - **Desktop version:** double-click **NEC Programme Review.exe**. It opens the app in your browser.
