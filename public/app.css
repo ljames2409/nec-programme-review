@@ -164,6 +164,25 @@ select option { background: var(--panel); }
 .readnote { background: var(--good-soft); color: var(--good); margin-top: -8px; }
 .tag-ok { display: inline-flex; align-items: center; padding: 6px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 650; background: var(--good-soft); color: var(--good); }
 .drop.big.busy b { display: inline; margin: 0; font-size: 15px; }
+.file.doc { padding: 7px 8px 7px 12px; }
+.doctype { font-size: 12px; font-weight: 650; border-radius: 999px; padding: 4px 10px; border: 1px solid transparent; cursor: pointer; white-space: nowrap; }
+select.doctype { appearance: none; -webkit-appearance: none; padding-right: 22px; background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%); background-position: calc(100% - 12px) 52%, calc(100% - 8px) 52%; background-size: 4px 4px; background-repeat: no-repeat; }
+.doctype.t-cd { background-color: var(--brand-soft); color: var(--brand-ink); }
+.doctype.t-scope { background-color: var(--good-soft); color: var(--good); }
+.doctype.t-other { background-color: var(--raise); color: var(--muted); }
+.doctype.t-prog { background-color: var(--warn-soft); color: var(--warn); cursor: default; }
+.doctype:focus { border-color: var(--brand); }
+.files + .drop { margin-top: 4px; }
+details.more { margin-top: 16px; border-top: 1px solid var(--line-2); padding-top: 12px; }
+details.more summary { cursor: pointer; font-size: 13.5px; font-weight: 600; color: var(--muted); list-style: none; display: flex; gap: 10px; align-items: baseline; white-space: nowrap; min-width: 0; }
+details.more summary .faint { min-width: 0; }
+select.doctype { min-width: 124px; }
+details.more summary::-webkit-details-marker { display: none; }
+details.more summary::before { content: '›'; display: inline-block; transition: transform .15s; font-size: 16px; line-height: 1; }
+details.more[open] summary::before { transform: rotate(90deg); }
+details.more summary .faint { font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+details.more > .grid { margin-top: 14px; }
+.found-h .faint { font-size: 12.5px; }
 .accepted { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line-2); font-size: 13px; }
 .accepted .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; }
 

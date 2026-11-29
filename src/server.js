@@ -8,7 +8,7 @@ const { readProgramme } = require('./parsers');
 const { analyse } = require('./analysis');
 const { framework, CONTRACTS } = require('./contracts');
 const { uid } = require('./util');
-const { prepare } = require('./documents');
+const { prepare, classify, applyContractData } = require('./documents');
 const { displayName } = require('./parsers/bytes');
 
 const VERSION = '1.0.0';
@@ -161,11 +161,21 @@ async function api(req, res, parts, query) {
   }
   if (b === 'documents' && !c && req.method === 'POST') {
     const d = await json(req);
+    const label = d.label && d.label !== 'auto' ? d.label : classify(d.name, d.pages || []);
     const f = store.saveFile(id, `${d.name}.pages.json`, Buffer.from(JSON.stringify(d.pages || [])));
     p.documents = p.documents || [];
-    p.documents.push({ id: f.id, file: f.file, label: d.label || 'Other', name: d.name, size: d.size || 0, pages: (d.pages || []).length, added: f.added });
+    p.documents.push({ id: f.id, file: f.file, label, name: d.name, size: d.size || 0, pages: (d.pages || []).length, added: f.added });
+    const applied = label === 'Contract Data' ? applyContractData(p, prepare(p, loadDocs(p)).contractData?.found) : [];
     store.saveProject(p);
-    return send(res, 200, { ...p, reviews: store.listReviews(id) });
+    return send(res, 200, { ...p, reviews: store.listReviews(id), added: { name: d.name, label }, applied });
+  }
+  if (b === 'documents' && c && req.method === 'PUT') {
+    const { label } = await json(req);
+    const d = (p.documents || []).find(x => x.id === c);
+    if (d && ['Contract Data', 'Scope', 'Other'].includes(label)) d.label = label;
+    const applied = label === 'Contract Data' ? applyContractData(p, prepare(p, loadDocs(p)).contractData?.found) : [];
+    store.saveProject(p);
+    return send(res, 200, { ...p, reviews: store.listReviews(id), applied });
   }
   if (b === 'documents' && c && req.method === 'DELETE') {
     const d = (p.documents || []).find(x => x.id === c);

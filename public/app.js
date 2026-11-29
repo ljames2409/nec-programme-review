@@ -121,6 +121,7 @@
   const fileRow = (f, action, i = '') => `<div class="file"><span class="ext">${esc(f.name.split('.').pop())}</span><span class="nm" title="${esc(f.name)}">${esc(f.name)}</span><span class="meta">${f.pagesCount != null ? `${f.pagesCount} pages` : size(f.size)}</span><button class="icon" data-action="${action}" data-i="${i}" title="Remove">✕</button></div>`;
   const head = (icon, title, sub = '') => `<div class="ph"><span class="ic">${ICON[icon]}</span><div><h2>${title}</h2>${sub ? `<p>${sub}</p>` : ''}</div></div>`;
 
+  const DOC_TYPES = ['Contract Data', 'Scope', 'Other'];
   const TYPE_LABEL = { first: 'First programme', revised: 'Revised programme', ce: 'CE quotation programme' };
 
   // What the submission is compared with: the Accepted Programme, the programme from an earlier review, or another file.
@@ -231,42 +232,55 @@
       ${B(`dates.${key}.${i}.date`, x.date, 'date')}
       <button class="icon" data-action="del-row" data-key="${key}" data-i="${i}" title="Remove">✕</button></div>`).join('')}</div>
       <button class="btn small ghost" data-action="add-row" data-key="${key}">＋ Add</button>`;
-    const group = label => {
-      const list = p.documents.filter(x => x.label === label);
-      return `<div class="docgroup"><div class="dg-head"><b>${label}</b>${list.length ? `<span class="count">${list.length}</span>` : ''}</div>
-        ${list.map(x => `<div class="file"><span class="ext">${esc(x.name.split('.').pop())}</span><span class="nm" title="${esc(x.name)}">${esc(x.name)}</span><span class="meta">${x.pages ? `${x.pages} pages` : size(x.size)}</span><button class="icon" data-action="del-doc" data-id="${x.id}" title="Remove">✕</button></div>`).join('')}
-        ${S.docBusy === label ? `<div class="drop slim busy"><span class="spinner sm"></span> ${esc(S.docMsg || 'Reading…')}</div>` : `<div class="drop slim" data-drop="doc" data-label="${label}">Drop ${label === 'Other' ? 'documents' : `the ${label}`} · PDF or Word<input type="file" hidden multiple accept=".pdf,.docx,.txt"></div>`}</div>`;
-    };
+    const order = { 'Contract Data': 0, Scope: 1, Other: 2 };
+    const docs = [...p.documents].sort((a, b) => order[a.label] - order[b.label]);
+    const docRow = x => `<div class="file doc"><span class="ext">${esc(x.name.split('.').pop())}</span><span class="nm" title="${esc(x.name)}">${esc(x.name)}</span>
+      <select class="doctype t-${x.label === 'Contract Data' ? 'cd' : x.label === 'Scope' ? 'scope' : 'other'}" data-doc-label="${x.id}" title="Change what this document is">${DOC_TYPES.map(l => `<option${x.label === l ? ' selected' : ''}>${l}</option>`).join('')}</select>
+      <span class="meta">${x.pages ? `${x.pages} pp` : size(x.size)}</span><button class="icon" data-action="del-doc" data-id="${x.id}" title="Remove">✕</button></div>`;
+    const acc = p.accepted;
+    const accRow = acc ? `<div class="file doc"><span class="ext">${esc(acc.name.replace(/\.(pdfprog|prog)\.json$/i, '').split('.').pop())}</span><span class="nm" title="${esc(acc.name)}">${esc(acc.name.replace(/\.(pdfprog|prog)\.json$/i, ''))}</span>
+      <span class="doctype t-prog">Accepted Programme</span><span class="meta">${acc.summary?.activities ? `${acc.summary.activities} activities` : ''}</span><button class="icon" data-action="del-accepted" title="Remove">✕</button></div>` : '';
+    const drop = S.docBusy
+      ? `<div class="drop big busy"><span class="spinner"></span><b>${esc(S.docMsg || 'Reading…')}</b></div>`
+      : `<div class="drop ${docs.length || acc ? '' : 'big'}" data-drop="docs">${docs.length || acc ? '' : `<span class="drop-ic">${ICON.upload}</span>`}<b>${docs.length || acc ? 'Add more documents' : 'Drop everything you have'}</b>Contract Data, Scope, specification, the Accepted Programme · PDF, Word${WEB ? '' : ', .mpp'}, .xer or .xml<input type="file" hidden multiple accept=".pdf,.docx,.docm,.txt,.xer,.xml,.mpp"></div>`;
+
     const found = S.cd?.contractData?.found || {};
-    const fKeys = Object.keys(found);
     const derived = S.cd?.scope?.derived || {};
-    const fmtVal = (k, v) => Array.isArray(v) ? v.map(x => (x.description ? `${x.description}: ${fd(x.date)}` : x)).join('; ') : /Date$/.test(k) ? fd(v) : esc(v);
-    const LABELS = { startingDate: 'Starting Date', completionDate: 'Completion Date', contractDate: 'Contract Date', accessDates: 'Access dates', keyDates: 'Key Dates', mainOption: 'Main Option', secondaryOptions: 'Secondary Options', firstProgrammeWeeks: 'First programme within (weeks)', revisedIntervalWeeks: 'Revised programme interval (weeks)', periodForReplyWeeks: 'Period for reply (weeks)', sections: 'Sections' };
-    const cdBox = fKeys.length ? `<div class="found"><div class="found-h">${ICON.info}<b>Found in the Contract Data</b><span class="sp"></span><button class="btn small" data-action="use-cd">Use these details</button></div>
-      <div class="kv">${fKeys.map(k => `<div><span>${LABELS[k] || k}</span><b>${fmtVal(k, found[k])}</b></div>`).join('')}</div>
-      ${Object.keys(derived).length ? `<div class="found-note">The Scope asks for: ${[derived.format && (derived.format === 'xer' ? 'Primavera P6 format' : 'Microsoft Project format'), derived.resourced && 'a resourced programme', derived.narrative && 'a narrative', derived.maxDuration && `activities no longer than ${derived.maxDuration} days`].filter(Boolean).join(', ')}. These are applied in reviews unless you set them below.</div>` : ''}</div>`
-      : p.documents.some(x => x.label === 'Contract Data') ? `<div class="found muted-box">${ICON.info} Couldn't find the standard Contract Data wording in the uploaded file. Enter the dates below.</div>` : '';
+    const fmtVal = (k, v) => Array.isArray(v) ? v.map(x => (x.description ? `${x.description}: ${fd(x.date)}` : esc(x))).join(typeof v[0] === 'string' ? ', ' : '; ') : /Date$/.test(k) ? fd(v) : k === 'contract' ? esc(S.state.contracts[v]?.short || v) : esc(v);
+    const LABELS = { contract: 'Contract', mainOption: 'Main Option', secondaryOptions: 'Secondary Options', clientName: 'Client', pmName: 'Project Manager', contractorName: 'Contractor', startingDate: 'Starting Date', completionDate: 'Completion Date', contractDate: 'Contract Date', accessDates: 'Access dates', keyDates: 'Key Dates', sections: 'Sections', firstProgrammeWeeks: 'First programme within (weeks)', revisedIntervalWeeks: 'Revised programme interval (weeks)', periodForReplyWeeks: 'Period for reply (weeks)' };
+    const fKeys = Object.keys(LABELS).filter(k => found[k] != null);
+    const scopeAsks = [derived.format && (derived.format === 'xer' ? 'Primavera P6 format' : 'Microsoft Project format'), derived.resourced && 'a resourced programme', derived.narrative && 'a narrative', derived.maxDuration && `activities no longer than ${derived.maxDuration} days`].filter(Boolean);
+    const cdBox = fKeys.length ? `<div class="found"><div class="found-h">${ICON.check}<b>Read from the Contract Data</b><span class="faint">and filled in below</span></div>
+      <div class="kv">${fKeys.map(k => `<div><span>${LABELS[k]}</span><b>${fmtVal(k, found[k])}</b></div>`).join('')}</div>
+      ${scopeAsks.length ? `<div class="found-note">The Scope asks for ${scopeAsks.join(', ')}. This is checked in every review.</div>` : ''}</div>`
+      : p.documents.some(x => x.label === 'Contract Data') ? `<div class="found muted-box">${ICON.info} Couldn't find the standard Contract Data wording in that file. Enter the dates below.</div>` : '';
+    const moreSummary = [p.mainOption && `Option ${p.mainOption}`, p.secondary?.x5 && 'X5', p.client, p.acceptorName && `${c.acceptor || 'PM'} ${p.acceptorName}`].filter(Boolean).map(esc).join(' · ');
 
     return `<div class="narrow">
       <div class="pagehead"><div><h1>${esc(p.name)}</h1><p class="sub">Project information · saved automatically</p></div></div>
 
-      <div class="panel">${head('doc', 'Contract documents', 'Read in your browser and used in every review. The Contract Data fills in dates and Options; the Scope supplies the programme requirements.')}
-        <div class="docgrid">${group('Contract Data')}${group('Scope')}${group('Other')}</div>
+      <div class="panel">${head('doc', 'Contract documents', 'Drop them all in at once. Each one is sorted and read in your browser, and the Contract Data fills in the project for you.')}
+        ${docs.length || acc ? `<div class="files">${docs.map(docRow).join('')}${accRow}</div>` : ''}
+        ${drop}
         ${cdBox}
       </div>
 
-      <div class="panel">${head('info', 'Details')}
+      <div class="panel">${head('info', 'Project')}
         <div class="grid two">
-          ${fld('Project name', B('name', p.name))}${fld('Reference', B('ref', p.ref))}
-          ${fld('Client', B('client', p.client))}${fld(esc(c.submitter || 'Contractor'), B('contractor', p.contractor))}
-          ${fld(`${esc(c.acceptor || 'Project Manager')} name`, B('acceptorName', p.acceptorName))}
+          ${fld('Project name', B('name', p.name))}
           ${fld('Form of contract', `<select data-path="contract">${Object.entries(S.state.contracts).map(([k, v]) => `<option value="${k}"${p.contract === k ? ' selected' : ''}>${esc(v.label)}</option>`).join('')}</select>`)}
-          ${fld('Main Option', `<select data-path="mainOption">${(c.options || []).map(o => `<option${p.mainOption === o ? ' selected' : ''}>${o}</option>`).join('')}</select>`)}
-          <label class="chk" style="align-self:end;padding-bottom:10px"><input type="checkbox" data-path="secondary.x5" ${p.secondary?.x5 ? 'checked' : ''}> X5 Sectional Completion</label>
         </div>
+        <details class="more"${S.moreOpen ? ' open' : ''}><summary>More details <span class="faint">${moreSummary || 'optional: names for the report and response'}</span></summary>
+          <div class="grid two">
+            ${fld('Main Option', `<select data-path="mainOption">${(c.options || []).map(o => `<option${p.mainOption === o ? ' selected' : ''}>${o}</option>`).join('')}</select>`)}
+            <label class="chk" style="align-self:end;padding-bottom:10px"><input type="checkbox" data-path="secondary.x5" ${p.secondary?.x5 ? 'checked' : ''}> X5 Sectional Completion</label>
+            ${fld('Client', B('client', p.client))}${fld(esc(c.submitter || 'Contractor'), B('contractor', p.contractor))}
+            ${fld(`${esc(c.acceptor || 'Project Manager')} name`, B('acceptorName', p.acceptorName))}${fld('Project reference', B('ref', p.ref))}
+          </div>
+        </details>
       </div>
 
-      <div class="panel">${head('cal', 'Contract dates', 'Leave blank to use the dates read from the Contract Data.')}
+      <div class="panel">${head('cal', 'Contract dates', fKeys.length ? 'Filled in from the Contract Data. Change anything that is wrong.' : 'Filled in automatically when you add the Contract Data.')}
         <div class="grid two">
           ${fld('Starting Date', B('dates.startingDate', d.startingDate, 'date'))}
           ${fld('Completion Date', B('dates.completionDate', d.completionDate, 'date'))}
@@ -318,6 +332,15 @@
       return;
     }
     if (el.id === 'acceptedFile' && el.files[0]) return setAccepted(el.files[0]);
+    if (el.dataset.docLabel) {
+      try {
+        const np = await api('PUT', `/api/projects/${S.p.id}/documents/${el.dataset.docLabel}`, { label: el.value });
+        Object.assign(S.p, { ...np, applied: undefined });
+        await loadContractData(); render();
+        if (np.applied?.length) toast(`Filled in: ${np.applied.join(', ')}.`);
+      } catch (e) { toast(e.message); }
+      return;
+    }
     if (el.id === 'cmpSel') {
       const v = el.value;
       S.nr.compare = v.startsWith('review:') ? { kind: 'review', id: v.slice(7) } : { kind: v };
@@ -336,6 +359,7 @@
     if (el.dataset.nrCheck) S.nr.meta[el.dataset.nrCheck] = el.checked;
     if (el.type === 'file' && el.closest('[data-drop]') && el.files.length) handleDrop(el.closest('[data-drop]'), [...el.files]);
   });
+  document.addEventListener('toggle', e => { if (e.target.classList?.contains('more')) S.moreOpen = e.target.open; }, true);
   document.addEventListener('input', e => { if (e.target.dataset.nr) S.nr.meta[e.target.dataset.nr] = e.target.value; });
 
   function bindDrops() {
@@ -367,26 +391,55 @@
       S[busyKey] = null;
       return render();
     }
-    const label = kind === 'narrative' ? 'Narrative' : zone.dataset.label;
-    S.docBusy = label; S.docMsg = 'Reading…'; render();
-    try {
-      for (const f of files) {
-        const d = await readDoc(f, label);
-        if (kind === 'narrative') S.nr.narratives.push(d);
-        else { const np = await api('POST', `/api/projects/${S.p.id}/documents`, { label, name: d.name, size: d.size, pages: d.pages }); S.p.documents = np.documents; }
-      }
-      if (kind === 'doc') { await loadContractData(); toast(label === 'Contract Data' && S.cd?.contractData ? 'Contract Data read. Check the details found below.' : `${label} added.`); }
-    } catch (e) { toast(e.message); }
+    if (kind === 'docs') return addDocuments(files);
+    S.docBusy = 'Narrative'; S.docMsg = 'Reading…'; render();
+    try { for (const f of files) S.nr.narratives.push(await readDoc(f, 'Narrative')); } catch (e) { toast(e.message); }
     S.docBusy = null; render();
+  }
+
+  // A PDF printed from planning software: an activity table with dates.
+  const looksLikeProgramme = pages => {
+    const t = (pages[0] || '') + ' ' + (pages[1] || '');
+    return /\b(activity id|activity name|task name)\b/i.test(t) && /\b(total float|duration|remaining)\b/i.test(t)
+      && (t.match(/\b\d{1,2}[-\/ .](?:[A-Za-z]{3}|\d{1,2})[-\/ .]\d{2,4}\b/g) || []).length >= 10;
+  };
+
+  // The Project tab's single drop zone: every file is read and sorted; programmes can become the Accepted Programme.
+  async function addDocuments(files) {
+    const added = { 'Contract Data': 0, Scope: 0, Other: 0 }, applied = new Set(), problems = [];
+    let programme = null;
+    S.docBusy = 'docs'; render();
+    for (const [i, f] of files.entries()) {
+      S.docMsg = `Reading ${files.length > 1 ? `${i + 1} of ${files.length}: ` : ''}${f.name}`; render();
+      try {
+        if (/\.(xer|xml|mpp)$/i.test(f.name)) { programme = programme || f; continue; }
+        const pages = await Docs.extract(f, m => { S.docMsg = `${f.name}: ${m}`; const b = main.querySelector('.drop.busy b'); if (b) b.textContent = S.docMsg; });
+        if (!pages.join('').trim()) throw new Error(`${f.name} has no readable text (it may be a scanned image).`);
+        if (/\.pdf$/i.test(f.name) && looksLikeProgramme(pages)) { programme = programme || f; continue; }
+        const np = await api('POST', `/api/projects/${S.p.id}/documents`, { label: 'auto', name: f.name, size: f.size, pages });
+        added[np.added.label]++;
+        (np.applied || []).forEach(x => applied.add(x));
+        Object.assign(S.p, { ...np, added: undefined, applied: undefined });
+      } catch (e) { problems.push(e.message); }
+    }
+    if (programme && confirm(`"${programme.name}" looks like a programme.\n\nSave it as the Accepted Programme for this project? Later reviews will be compared with it.`)) {
+      S.docMsg = `Reading ${programme.name}`; render();
+      try { await saveAccepted(programme); added.programme = true; } catch (e) { problems.push(e.message); }
+    }
+    await loadContractData();
+    S.docBusy = null; render();
+    const parts = Object.entries(added).filter(([k, v]) => v && k !== 'programme').map(([k, v]) => `${v} ${k}`);
+    const msg = [parts.length && `Added ${parts.join(', ')}.`, added.programme && 'Accepted Programme saved.', applied.size && `Filled in: ${[...applied].join(', ')}.`, problems.length && problems.join(' ')].filter(Boolean).join(' ');
+    if (msg) toast(msg);
+  }
+  async function saveAccepted(file) {
+    await upload(await programmeFile(file, () => {}), 'accepted');
+    const nr = S.nr; await openProject(S.p.id); S.nr = nr;
+    if (S.nr.compare?.kind === 'none' && S.nr.meta.type !== 'first') S.nr.compare = { kind: 'accepted' };
   }
   async function setAccepted(file) {
     toast('Saving the Accepted Programme…');
-    try {
-      await upload(await programmeFile(file, () => {}), 'accepted');
-      const nr = S.nr; await openProject(S.p.id); S.nr = nr;
-      if (S.nr.compare?.kind === 'none' && S.nr.meta.type !== 'first') S.nr.compare = { kind: 'accepted' };
-      toast('Accepted Programme saved.');
-    } catch (e) { toast(e.message); }
+    try { await saveAccepted(file); toast('Accepted Programme saved.'); } catch (e) { toast(e.message); }
     render();
   }
 
@@ -416,6 +469,12 @@
     'pick-accepted': () => document.getElementById('acceptedFile').click(),
     'add-row': el => { (S.p.dates[el.dataset.key] = S.p.dates[el.dataset.key] || []).push({ ref: '', description: '', date: null }); save(); render(); },
     'del-row': el => { S.p.dates[el.dataset.key].splice(+el.dataset.i, 1); save(); render(); },
+    'del-accepted': async () => {
+      if (!confirm('Remove the Accepted Programme from this project?')) return;
+      await api('DELETE', `/api/projects/${S.p.id}/accepted`); S.p.accepted = null;
+      if (S.nr?.compare?.kind === 'accepted') S.nr.compare = defaultCompare(S.nr.meta.type);
+      render();
+    },
     'del-doc': async el => {
       const np = await api('DELETE', `/api/projects/${S.p.id}/documents/${el.dataset.id}`);
       S.p.documents = np.documents || []; await loadContractData(); render();
@@ -482,7 +541,7 @@
     openModal(`<h2>New project</h2>
       ${fld('Project name', '<input id="np-name" autofocus placeholder="e.g. A4 Bath Road Cycleway">')}
       <div style="margin-top:12px">${fld('Form of contract', `<select id="np-contract">${Object.entries(S.state.contracts).map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join('')}</select>`)}</div>
-      <p class="muted" style="font-size:13px;margin:14px 0 0">Next, add the Contract Data and Scope. The dates and Options are read from them for you.</p>
+      <p class="muted" style="font-size:13px;margin:14px 0 0">Next, drop in the contract documents. The form of contract, dates, Options and names are read from the Contract Data for you.</p>
       <div class="actions"><button class="btn ghost" data-action="close">Cancel</button><button class="btn primary" data-action="create">Create</button></div>`);
   }
   const MODAL = {

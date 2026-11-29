@@ -46,6 +46,29 @@ function pairs(block) {
 // Where a list of dates in the Contract Data ends: the next Contract Data statement.
 const BLOCK_END = /\b(?:the\s+)?(?:main option|completion date|contractor (?:submits|is to)|period for reply|key dates|starting date|secondary options?|contract date|period after the contract date|the client is|the project manager is|the supervisor is|the works are|the site is|the scope is|if the client|the following matters|delay damages|the boundaries)\b/i;
 
+// The form of contract named in the Contract Data. June 2017 and later editions are NEC4.
+function detectForm(t) {
+  const m = t.match(/\bNEC\s*([34])?\b[^.]{0,30}?\b(Engineering and Construction (?:Sub)?[Cc]ontract|Engineering and Construction Subcontract|Term Service Contract|Professional Service Contract)\b(?:\s*\(([^)]{0,60})\))?/i);
+  if (!m) return null;
+  let ed = m[1];
+  if (!ed && m[3]) ed = /\b20(1[7-9]|2\d)\b/.test(m[3]) ? '4' : /\b(2005|2006|2013)\b/.test(m[3]) ? '3' : null;
+  ed = ed || '4';
+  const kind = /subcontract/i.test(m[2]) ? 'ECS' : /term service/i.test(m[2]) ? 'TSC' : /professional/i.test(m[2]) ? 'PSC' : 'ECC';
+  const key = ed === '3' ? (kind === 'ECC' ? 'ECC3' : null) : `${kind}4`;
+  return key ? { key, evidence: clean(m[0]).slice(0, 120) } : null;
+}
+
+// Sort an uploaded document: Contract Data, Scope or Other.
+function classify(name, pages) {
+  const n = String(name || '').toLowerCase();
+  const head = clean(pages.slice(0, 2).join(' ')).slice(0, 400);
+  const all = pages.join(' ');
+  const cdHits = (all.match(/\b(?:starting date is|completion date (?:for the whole of the works )?is|the main option|access dates? (?:are|is)|period for reply is|the (?:client|employer|project manager|supervisor) is|key dates and conditions|delay damages)\b/gi) || []).length;
+  if (/contract data/.test(n) || /\bcontract data part (?:one|two|1|2)\b/i.test(head) || cdHits >= 4) return 'Contract Data';
+  if (/\b(scope|works information)\b/.test(n) || /^.{0,200}\b(scope|works information)\b/i.test(head)) return 'Scope';
+  return 'Other';
+}
+
 function parseContractData(pages) {
   const t = flat(pages);
   const found = {};
@@ -72,6 +95,19 @@ function parseContractData(pages) {
   pick('firstProgrammeWeeks', /\bsubmit a first programme for acceptance is\b[:\s]*/i, s => { const m = s.match(/^\s*(\d+)\s*weeks?/i); return m ? +m[1] : null; }, 30);
   pick('revisedIntervalWeeks', /\brevised programmes? at intervals no longer than\b[:\s]*/i, s => { const m = s.match(/^\s*(\d+)\s*weeks?/i); return m ? +m[1] : null; }, 30);
   pick('periodForReplyWeeks', /\bperiod for reply is\b[:\s]*/i, s => { const m = s.match(/^\s*(\d+)\s*weeks?/i); return m ? +m[1] : null; }, 30);
+  // Parties. The layout varies ("The Client is Name X Address…" or "The Project Manager is Y Name X Address…"),
+  // so take the first non-empty text either side of the "Name" label, stopping at the address.
+  const party = s => {
+    const seg = s.split(/\b(?:address|e-?mail|telephone|tel\b|the \w+(?: \w+)? is\b)/i)[0];
+    const parts = seg.split(/\bname\b/i).map(x => x.replace(/[:|]/g, ' ').replace(/\s+/g, ' ').trim()).filter(x => x.length > 1);
+    const v = parts[0];
+    return v && v.length <= 80 && /[A-Za-z]/.test(v) ? v : null;
+  };
+  pick('clientName', /\bthe (?:client|employer) is\b(?!\s+(?:not|to|willing|the)\b)[:\s]*/i, party, 160);
+  pick('pmName', /\bthe project manager is\b(?!\s+(?:not|to)\b)[:\s]*/i, party, 160);
+  pick('contractorName', /\bthe contractor is\b(?!\s+(?:not|to)\b)[:\s]*/i, party, 160);
+  const form = detectForm(t);
+  if (form) { found.contract = form.key; ev.contract = form.evidence; }
   if (found.secondaryOptions && found.secondaryOptions.includes('X5')) {
     pick('sections', /\bcompletion date for each section is\b[:\s]*/i, s => pairs(s).map((x, i) => ({ ref: `S${i + 1}`, ...x })), 700);
   }
@@ -192,4 +228,28 @@ function prepare(project, docs = []) {
   };
 }
 
-module.exports = { prepare, parseContractData, scopeRequirements, narrativeCoverage };
+// Fill in the project from the Contract Data, where the project doesn't already say something.
+// The form of contract and main Option are always taken from the Contract Data when found.
+function applyContractData(p, found) {
+  if (!found) return [];
+  const set = [];
+  p.dates = p.dates || {};
+  const blank = v => v == null || v === '' || (Array.isArray(v) && !v.length);
+  const fill = (obj, k, v, label) => { if (v != null && blank(obj[k])) { obj[k] = JSON.parse(JSON.stringify(v)); set.push(label); } };
+  fill(p.dates, 'startingDate', found.startingDate, 'Starting Date');
+  fill(p.dates, 'completionDate', found.completionDate, 'Completion Date');
+  fill(p.dates, 'accessDates', found.accessDates, 'access dates');
+  fill(p.dates, 'keyDates', found.keyDates, 'Key Dates');
+  fill(p, 'client', found.clientName, 'Client');
+  fill(p, 'acceptorName', found.pmName, 'Project Manager');
+  fill(p, 'contractor', found.contractorName, 'Contractor');
+  if (found.contract && p.contract !== found.contract) { p.contract = found.contract; set.push('form of contract'); }
+  if (found.mainOption && p.mainOption !== found.mainOption) { p.mainOption = found.mainOption; set.push('main Option'); }
+  if (found.secondaryOptions?.includes('X5') && !p.secondary?.x5) {
+    p.secondary = { ...(p.secondary || {}), x5: true }; set.push('X5');
+    fill(p.dates, 'sections', found.sections, 'Sections');
+  }
+  return set;
+}
+
+module.exports = { prepare, parseContractData, scopeRequirements, narrativeCoverage, classify, applyContractData };

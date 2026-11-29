@@ -7,7 +7,7 @@ const { analyse } = require('../src/analysis');
 const { framework, CONTRACTS } = require('../src/contracts');
 const { newProject } = require('../src/project');
 const { uid } = require('../src/util');
-const { prepare } = require('../src/documents');
+const { prepare, classify, applyContractData } = require('../src/documents');
 
 const VERSION = '1.2.0-web';
 
@@ -186,12 +186,21 @@ async function request(method, url, body) {
     return f;
   }
   if (b === 'documents' && !c && method === 'POST') {
+    const label = body.label && body.label !== 'auto' ? body.label : classify(body.name, body.pages || []);
     const f = { id: uid(), pages: body.pages || [] };
     await put('files', f);
     p.documents = p.documents || [];
-    p.documents.push({ id: f.id, label: body.label || 'Other', name: body.name, size: body.size || 0, pages: f.pages.length, added: new Date().toISOString() });
+    p.documents.push({ id: f.id, label, name: body.name, size: body.size || 0, pages: f.pages.length, added: new Date().toISOString() });
+    const applied = label === 'Contract Data' ? applyContractData(p, prepare(p, await loadDocs(p)).contractData?.found) : [];
     await put('projects', p);
-    return projectWithReviews(id);
+    return { ...await projectWithReviews(id), added: { name: body.name, label }, applied };
+  }
+  if (b === 'documents' && c && method === 'PUT') {
+    const d = (p.documents || []).find(x => x.id === c);
+    if (d && ['Contract Data', 'Scope', 'Other'].includes(body.label)) d.label = body.label;
+    const applied = body.label === 'Contract Data' ? applyContractData(p, prepare(p, await loadDocs(p)).contractData?.found) : [];
+    await put('projects', p);
+    return { ...await projectWithReviews(id), applied };
   }
   if (b === 'documents' && c && method === 'DELETE') {
     await del('files', c);

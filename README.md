@@ -13,10 +13,16 @@ There are two ways to use it:
 Every push to `main` republishes the web version automatically (see `.github/workflows/pages.yml`).
 
 ### Project tab (once per project)
-1. Add the **contract documents**: Contract Data, Scope and any others, as PDF or Word. They are read in your browser and used in every review.
-   - **Contract Data:** the Starting Date, Completion Date, access dates, Key Dates, main and secondary Options, the first-programme period and the revised-programme interval are found automatically. Click **Use these details** to fill in the project.
+1. Drop in **everything you have** at once (PDF or Word): Contract Data, Scope, specification, site information, and the Accepted Programme if you have it. Each file is read in your browser and sorted automatically into Contract Data, Scope or Other; change the type with the pill next to the file if it gets one wrong. A programme file (.xer, .xml, .mpp, or a programme PDF) is offered as the Accepted Programme.
+   - **Contract Data:** fills in the project automatically:
+     - the form of contract and the main Option
+     - X5 and its Sections
+     - the Client and Project Manager names
+     - the Starting Date, Completion Date, access dates and Key Dates
+
+     The first-programme period, revised-programme interval and period for reply are also read.
    - **Scope:** its programme requirements (format, resourcing, narrative, activity durations) are applied in reviews, and the relevant passages are quoted in the report with page numbers.
-2. Check or enter the project details, form of contract (NEC4 ECC, NEC3 ECC, NEC4 ECS, NEC4 TSC or NEC4 PSC) and contract dates. Anything you enter takes priority over what the documents say.
+2. Check the project name, form of contract and contract dates. The names and Options are under **More details**. Anything you change takes priority over what the documents say.
 
 ### Review tab
 1. Drop in the submitted programme. Supported formats:
