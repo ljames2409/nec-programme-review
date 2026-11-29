@@ -13,11 +13,10 @@ There are two ways to use it:
 Every push to `main` republishes the web version automatically (see `.github/workflows/pages.yml`).
 
 ### Project tab (once per project)
-Enter:
-- the project details and form of contract: NEC4 ECC, NEC3 ECC, NEC4 ECS, NEC4 TSC or NEC4 PSC
-- the main Option
-- the contract dates: Starting Date, Completion Date, access dates, Key Dates and (with X5) sections
-- what the Scope requires of the programme: file format, resource loading, narrative and the longest activity allowed
+1. Add the **contract documents**: Contract Data, Scope and any others, as PDF or Word. They are read in your browser and used in every review.
+   - **Contract Data:** the Starting Date, Completion Date, access dates, Key Dates, main and secondary Options, the first-programme period and the revised-programme interval are found automatically. Click **Use these details** to fill in the project.
+   - **Scope:** its programme requirements (format, resourcing, narrative, activity durations) are applied in reviews, and the relevant passages are quoted in the report with page numbers.
+2. Check or enter the project details, form of contract (NEC4 ECC, NEC3 ECC, NEC4 ECS, NEC4 TSC or NEC4 PSC) and contract dates. Anything you enter takes priority over what the documents say.
 
 ### Review tab
 1. Drop in the submitted programme. Supported formats:
@@ -25,8 +24,11 @@ Enter:
    - MS Project .xml
    - MS Project .mpp, converted automatically by the copy of MS Project installed on the PC
 2. Choose first (clause 31) or revised (clause 32).
-3. For a revised programme, add the Accepted Programme to compare against.
-4. Click **Run review**.
+3. Add the programme narrative or method statement if there is one. It is checked for what it covers, such as time risk allowances, resources, and delays and recovery.
+4. For a revised programme, add the Accepted Programme to compare against.
+5. Click **Run review**.
+
+Switch between light and dark mode with the sun/moon button, top right.
 
 PDF and Asta .pp files can't be checked; ask for the native file.
 
@@ -35,6 +37,7 @@ It covers:
 - the recommendation, with reasons tied to the four grounds in clause 31.3
 - a written summary
 - the contract dates
+- the contract documents: Contract Data compared with the project information, the Scope's programme requirements, and what the narrative covers
 - the clause 31.2 (and 32.1) checklist
 - schedule checks: logic, leads and lags, constraints, float, durations, invalid dates and the critical path
 - changes since the Accepted Programme

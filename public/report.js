@@ -51,7 +51,7 @@
       '31.2-procedures': [ind.acceptance.count || ind.submission.count ? 'shown' : 'not_shown', `${plural(ind.submission.count, 'submission activity')} and ${plural(ind.acceptance.count, 'acceptance or approval activity')}.`],
       '31.2-needs': [ind.access.count && ind.others.count ? 'partly_shown' : 'not_shown', `${plural(ind.access.count, 'access-related activity')} and ${plural(ind.others.count, 'Client or Others activity')}. Confirm the dates for information, acceptances and things to be provided are shown.`],
       '31.2-method': [ind.resources.count || r.meta.narrative ? (ind.resources.count && r.meta.narrative ? 'shown' : 'partly_shown') : 'not_shown', `${ind.resources.count} of ${ind.resources.of} incomplete activities are resourced; ${r.meta.narrative ? 'a narrative or method statement was submitted' : 'no narrative or method statement was submitted'}.`],
-      '31.2-scope': [!scopeSet ? 'cannot_verify' : scopeBad.length ? 'not_shown' : 'shown', !scopeSet ? 'No Scope programme requirements are set for this project.' : scopeBad.length ? scopeBad.map(f => f.title).join('; ') + '.' : 'Meets the Scope requirements set for this project.'],
+      '31.2-scope': [!scopeSet ? 'cannot_verify' : scopeBad.length ? 'not_shown' : 'shown', !scopeSet ? (a.documents?.scope ? `The Scope was read but no specific format, resourcing or duration requirement was identified; see the Scope passages in "Contract documents".` : 'No Scope programme requirements are set and no Scope was provided.') : scopeBad.length ? scopeBad.map(f => f.title).join('; ') + '.' : `Meets the Scope requirements${a.documents?.scope ? ' read from the Scope document' : ' set for this project'}.`],
       '32.1-progress': [ind.actuals.count ? 'shown' : 'not_shown', `${plural(ind.actuals.count, 'activity')} with actual dates; data date ${plain(a.stats.dataDate)}.`],
       '32.1-ces': ['cannot_verify', r.meta.implementedCEs ? `Check these implemented compensation events are shown: ${r.meta.implementedCEs}` : 'No implemented compensation events were listed for this submission.'],
       '32.1-delays': [c && (c.completionMovement > 0 || (c.bei != null && c.bei < 0.95)) ? 'cannot_verify' : 'not_applicable', c && c.completionMovement > 0 ? `Planned Completion is ${c.completionMovement} days later than in the Accepted Programme; check the narrative explains how the delay will be dealt with.` : c && c.bei != null && c.bei < 0.95 ? 'Progress is behind the Accepted Programme; check the narrative explains the recovery.' : 'No delay against the Accepted Programme identified.'],
@@ -128,6 +128,8 @@
         ${a.dateChecks.map(d => `<tr><td><b>${esc(d.item)}</b></td><td>${fd(d.contract)}</td><td>${fd(d.programme)}</td><td>${chip(d.status)}</td><td>${esc(d.assessment)}</td></tr>`).join('')}</tbody></table></section>`;
     }
 
+    h += documentsSection(r, H);
+
     h += `<section>${H(`What the contract requires the ${doc} to show`)}
       <table class="rt"><thead><tr><th style="width:38%">Requirement (clause ${r.contract.clauses.contents}${r.meta.type === 'revised' ? ` and ${r.contract.clauses.revised}` : ''})</th><th style="width:12%"></th><th>Comment</th></tr></thead><tbody>
       ${checklist(r).map(c => `<tr><td>${esc(c.item.text)}</td><td>${chip(c.status)}</td><td>${esc(c.comment)}</td></tr>`).join('')}
@@ -183,6 +185,47 @@
     h += `<footer class="foot">${notes.length ? `<p>${notes.map(esc).join('<br>')}</p>` : ''}
       <p>Prepared from automated checks of the submitted file${r.accepted ? ` and comparison with the ${esc(t.accepted)} (${esc(r.accepted.name)})` : ''}. The ${esc(t.acceptor)} remains responsible for the decision to accept or not accept the ${esc(doc)}. Contract clauses are paraphrased.</p></footer>`;
     return `<article class="paper">${h}</article>`;
+  }
+
+  // What the contract documents contributed to the review.
+  function documentsSection(r, H) {
+    const D = r.analysis.documents;
+    if (!D || !D.list?.length) {
+      return `<section>${H('Contract documents')}<p>No contract documents were provided, so the Contract Data and Scope could not be checked. Add them on the Project tab for a fuller review.</p></section>`;
+    }
+    let h = `<section>${H('Contract documents')}
+      <table class="rt compact"><thead><tr><th style="width:22%">Document</th><th>File</th><th style="width:12%">Pages</th></tr></thead><tbody>
+      ${D.list.map(d => `<tr><td><b>${esc(d.label)}</b></td><td>${esc(d.name)}</td><td>${d.pages || '–'}</td></tr>`).join('')}</tbody></table>`;
+    const cd = D.contractData;
+    if (cd?.compare?.length) {
+      const ST = { used: ['Used', 'c-ok'], ok: ['Matches', 'c-ok'], differs: ['Differs', 'c-warn'], info: ['Noted', 'c-na'] };
+      h += `<h3>From the Contract Data</h3><table class="rt"><thead><tr><th style="width:26%">Item</th><th>Contract Data</th><th style="width:16%">Project information</th><th style="width:11%"></th></tr></thead><tbody>
+        ${cd.compare.map(c => `<tr><td><b>${esc(c.item)}</b>${c.evidence ? `<div class="small">"${esc(c.evidence)}"</div>` : ''}</td><td>${typeof c.contractData === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(c.contractData) ? fd(c.contractData) : esc(c.contractData)}</td><td>${c.project == null ? '–' : fd(c.project)}</td><td><span class="chip ${(ST[c.status] || ST.info)[1]}">${(ST[c.status] || ST.info)[0]}</span></td></tr>`).join('')}
+        </tbody></table><p class="small">"Used" means the project information was blank, so the Contract Data value was used in this review.</p>`;
+    } else if (D.list.some(d => d.label === 'Contract Data')) {
+      h += '<p class="small">The standard Contract Data wording could not be found in the Contract Data provided; the dates entered on the project were used.</p>';
+    }
+    const sc = D.scope;
+    if (sc) {
+      const applied = D.scopeApplied || {};
+      const req = [
+        applied.format && `${applied.format === 'xer' ? 'Primavera P6 (.xer)' : 'Microsoft Project'} format`,
+        applied.resourced && 'a resource-loaded programme',
+        applied.narrative && 'a narrative with each submission',
+        applied.maxDuration && `activities no longer than ${applied.maxDuration} days`
+      ].filter(Boolean);
+      h += `<h3>Programme requirements in the Scope</h3>
+        <p>${req.length ? `Checked in this review: ${req.join(', ')}.` : 'No specific format, resourcing, narrative or duration requirement was identified automatically.'} ${sc.total} passage${sc.total === 1 ? '' : 's'} about the programme were found${sc.excerpts.length < sc.total ? `; the ${sc.excerpts.length} most relevant are listed` : ''}. Check them against the submission.</p>
+        ${sc.excerpts.length ? `<table class="rt compact"><thead><tr><th style="width:9%">Page</th><th>Scope says</th></tr></thead><tbody>
+        ${sc.excerpts.map(e => `<tr><td>${e.page}</td><td>${esc(e.text)}</td></tr>`).join('')}</tbody></table>` : ''}`;
+    }
+    const n = D.narrative;
+    if (n) {
+      const T = [['tra', 'Time risk allowances'], ['float', 'Float'], ['criticalPath', 'Critical path'], ['method', 'Method and sequence'], ['resources', 'Resources and Plant'], ['others', 'Client and Others'], ['hs', 'Health and safety'], ['delays', 'Delays and recovery'], ['ces', 'Compensation events'], ['defects', 'Defects']];
+      h += `<h3>What the narrative covers</h3><table class="rt compact"><thead><tr><th style="width:24%">Topic</th><th style="width:11%"></th><th>Where it is mentioned</th></tr></thead><tbody>
+        ${T.map(([k, l]) => `<tr><td>${l}</td><td>${n[k] ? '<span class="chip c-ok">Covered</span>' : '<span class="chip c-warn">Not found</span>'}</td><td class="small">${n[k] ? `…${esc(n[k])}…` : ''}</td></tr>`).join('')}</tbody></table>`;
+    }
+    return h + '</section>';
   }
 
   function actionsList(a) {

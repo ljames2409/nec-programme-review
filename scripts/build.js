@@ -17,6 +17,7 @@ require('esbuild').buildSync({
 
 const assets = {};
 for (const f of fs.readdirSync(path.join(root, 'public'))) assets[f] = path.join(root, 'public', f);
+for (const f of ['pdf.min.mjs', 'pdf.worker.min.mjs']) assets[f] = path.join(root, 'node_modules', 'pdfjs-dist', 'build', f);
 const exe = path.join(dist, 'NEC Programme Review.exe');
 const config = {
   main: path.join(dist, 'app.cjs'),

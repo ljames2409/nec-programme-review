@@ -19,7 +19,12 @@ const { createServer, VERSION } = require('./server');
 function readAsset(name) {
   if (!/^[\w.-]+$/.test(name)) return null;
   if (sea) { try { return Buffer.from(sea.getAsset(name)); } catch { return null; } }
-  try { return fs.readFileSync(path.join(PUBLIC_DIR, name)); } catch { return null; }
+  try { return fs.readFileSync(path.join(PUBLIC_DIR, name)); } catch { /* not in public */ }
+  // pdf.js (for reading PDF contract documents in the browser) comes from node_modules when not packaged.
+  if (/^pdf(\.worker)?\.min\.mjs$/.test(name)) {
+    try { return fs.readFileSync(path.join(__dirname, '..', 'node_modules', 'pdfjs-dist', 'build', name)); } catch { /* not installed */ }
+  }
+  return null;
 }
 
 function openBrowser(url) {

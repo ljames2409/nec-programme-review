@@ -1,8 +1,40 @@
-// NEC Programme Review - app shell (fully offline).
+// NEC Programme Review - app shell. Runs against the desktop server, or the in-browser engine on the web.
 (function () {
-  const { esc, fd } = Report;
+  const { fd } = Report;
+  // Plain HTML escaping (the report's own escape also reformats dates, which would break date inputs).
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const main = document.getElementById('main');
-  const S = { state: null, p: null, tab: 'review', review: null, busy: false, nr: null };
+  const S = { state: null, p: null, tab: 'review', review: null, busy: false, nr: null, cd: null, docBusy: null };
+
+  // ---------- theme ----------
+  const THEME_KEY = 'pr.theme';
+  function applyTheme(t) {
+    document.documentElement.dataset.theme = t;
+    const b = document.getElementById('themeBtn');
+    if (b) { b.title = t === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'; b.innerHTML = t === 'dark' ? ICON.sun : ICON.moon; }
+  }
+  function initTheme() {
+    let t = null;
+    try { t = localStorage.getItem(THEME_KEY); } catch { /* ignore */ }
+    if (!t) t = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+    applyTheme(t);
+  }
+  function toggleTheme() {
+    const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    try { localStorage.setItem(THEME_KEY, t); } catch { /* ignore */ }
+    applyTheme(t);
+  }
+
+  const ICON = {
+    sun: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
+    moon: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>',
+    upload: '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>',
+    doc: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg>',
+    info: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>',
+    cal: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>',
+    check: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg>',
+    scale: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M7 21h10M5 7h14M5 7l-3 6a3 3 0 0 0 6 0zM19 7l-3 6a3 3 0 0 0 6 0z"/></svg>'
+  };
 
   // ---------- server (desktop) or in-browser engine (web version) ----------
   const WEB = !!window.LocalAPI;
@@ -24,7 +56,7 @@
   function save() {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(async () => {
-      const { reviews, ...p } = S.p;
+      const { reviews, documents, ...p } = S.p;
       try { await api('PUT', `/api/projects/${S.p.id}`, p); } catch (e) { toast('Not saved: ' + e.message); }
     }, 400);
   }
@@ -32,14 +64,18 @@
   const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
   const size = n => n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
   const terms = () => S.state.contracts[S.p.contract] || {};
-  const freshReview = () => ({ file: null, meta: { type: S.p?.accepted || S.p?.reviews?.length ? 'revised' : 'first', reference: '', submittedDate: today(), narrative: false, implementedCEs: '' } });
+  const freshReview = () => ({ file: null, narratives: [], meta: { type: S.p?.accepted || S.p?.reviews?.length ? 'revised' : 'first', reference: '', submittedDate: today(), narrative: false, implementedCEs: '' } });
 
   async function loadState() { S.state = await api('GET', '/api/state'); }
   async function openProject(id) {
     S.p = await api('GET', `/api/projects/${id}`);
     S.p.scope = S.p.scope || {};
+    S.p.documents = S.p.documents || [];
     try { localStorage.setItem('pr.last', id); } catch { /* ignore */ }
-    if (!S.nr || S.nr.pid !== id) S.nr = { pid: id, ...freshReview() };
+    if (!S.nr || S.nr.pid !== id) { S.nr = { pid: id, ...freshReview() }; S.cd = null; }
+  }
+  async function loadContractData() {
+    try { S.cd = S.p.documents.length ? await api('GET', `/api/projects/${S.p.id}/contract-data`) : null; } catch { S.cd = null; }
   }
 
   const route = () => { const m = location.hash.match(/^#\/r\/(\w+)/); return m ? m[1] : null; };
@@ -66,32 +102,47 @@
   }
 
   function vWelcome() {
-    return `<div class="welcome"><h1>NEC programme review</h1>
-      <p>Check a Contractor's programme against the contract and get a detailed acceptance report. ${WEB ? 'Your projects and programmes stay in this browser and are never uploaded.' : 'Everything runs on this PC.'}</p>
-      <button class="btn primary big" data-action="new-project">Set up a project</button></div>`;
+    return `<div class="welcome">
+      <div class="hero-badge">NEC4 · NEC3 · ECC · ECS · TSC · PSC</div>
+      <h1>Programme reviews,<br><span class="grad">done properly.</span></h1>
+      <p>Check a Contractor's programme against the contract and its documents, and get a detailed acceptance report with a draft response. ${WEB ? 'Your projects and documents stay in this browser and are never uploaded.' : 'Everything runs on this PC.'}</p>
+      <button class="btn primary big" data-action="new-project">Set up a project</button>
+      <div class="features">
+        <div><span class="ic">${ICON.scale}</span><b>Clause 31.3 grounds</b><span>Reasons tied to the contract</span></div>
+        <div><span class="ic">${ICON.doc}</span><b>Contract documents</b><span>Contract Data and Scope read for you</span></div>
+        <div><span class="ic">${ICON.check}</span><b>14 schedule checks</b><span>Logic, float, critical path</span></div>
+      </div></div>`;
   }
+
+  const fld = (label, control) => `<label class="fld"><span>${label}</span>${control}</label>`;
+  const fileRow = (f, action, i = '') => `<div class="file"><span class="ext">${esc(f.name.split('.').pop())}</span><span class="nm" title="${esc(f.name)}">${esc(f.name)}</span><span class="meta">${f.pagesCount != null ? `${f.pagesCount} pages` : size(f.size)}</span><button class="icon" data-action="${action}" data-i="${i}" title="Remove">✕</button></div>`;
+  const head = (icon, title, sub = '') => `<div class="ph"><span class="ic">${ICON[icon]}</span><div><h2>${title}</h2>${sub ? `<p>${sub}</p>` : ''}</div></div>`;
 
   function vReview() {
     const p = S.p, nr = S.nr, t = terms();
-    if (S.busy) return `<div class="narrow"><div class="panel center"><div class="spinner"></div><p>Checking the programme…</p></div></div>`;
-    const needsDates = !p.dates.startingDate && !p.dates.completionDate;
+    if (S.busy) return `<div class="narrow"><div class="panel center"><div class="spinner"></div><p>Checking the programme against the contract…</p></div></div>`;
+    const docs = p.documents;
+    const hasCD = docs.some(d => d.label === 'Contract Data'), hasScope = docs.some(d => d.label === 'Scope');
     const hist = p.reviews.map(r => `<button data-action="open-review" data-id="${r.id}">
       <span class="t">${esc(r.meta?.reference || r.programme?.name || 'Programme')}</span>
       <span class="pill ${r.verdict}">${esc(Report.VERDICT[r.verdict]?.label || r.verdict)}</span>
       <span class="s">${fd(r.createdAt.slice(0, 10))} · ${r.meta?.type === 'revised' ? 'Revised' : 'First'} ${esc(t.doc || 'programme')}</span></button>`).join('');
 
-    let form = '';
+    let form;
     if (!nr.file) {
-      form = `<div class="drop big" data-drop="programme"><b>Drop the programme here</b>or click to choose · ${FORMATS}<input type="file" hidden accept=".xer,.xml,.mpp,.pdf,.pp"></div>`;
+      form = `<div class="drop big" data-drop="programme"><span class="drop-ic">${ICON.upload}</span><b>Drop the programme here</b>or click to choose · ${FORMATS}<input type="file" hidden accept=".xer,.xml,.mpp,.pdf,.pp"></div>`;
     } else {
       const acc = p.accepted;
       form = `${fileRow(nr.file, 'clear-file')}
-        <div class="seg block"><button data-action="nr-type" data-v="first" class="${nr.meta.type === 'first' ? 'on' : ''}">First (clause 31)</button><button data-action="nr-type" data-v="revised" class="${nr.meta.type === 'revised' ? 'on' : ''}">Revised (clause 32)</button></div>
+        <div class="seg block"><button data-action="nr-type" data-v="first" class="${nr.meta.type === 'first' ? 'on' : ''}">First programme · cl. 31</button><button data-action="nr-type" data-v="revised" class="${nr.meta.type === 'revised' ? 'on' : ''}">Revised programme · cl. 32</button></div>
         <div class="grid two">
           ${fld('Reference', `<input data-nr="reference" value="${esc(nr.meta.reference)}" placeholder="e.g. Programme 12 rev A">`)}
           ${fld('Date submitted', `<input type="date" data-nr="submittedDate" value="${esc(nr.meta.submittedDate)}">`)}
         </div>
-        <label class="chk"><input type="checkbox" data-nr-check="narrative" ${nr.meta.narrative ? 'checked' : ''}> A narrative or method statement was submitted with it</label>
+        <div class="sub-title">Narrative or method statement <span class="faint">optional · read and checked</span></div>
+        ${nr.narratives.length ? `<div class="files">${nr.narratives.map((f, i) => fileRow(f, 'clear-narr', i)).join('')}</div>` : ''}
+        ${S.docBusy === 'Narrative' ? '<div class="drop slim busy"><span class="spinner sm"></span> Reading…</div>' : `<div class="drop slim" data-drop="narrative">Drop the narrative here · PDF or Word<input type="file" hidden multiple accept=".pdf,.docx,.txt"></div>`}
+        ${!nr.narratives.length ? `<label class="chk"><input type="checkbox" data-nr-check="narrative" ${nr.meta.narrative ? 'checked' : ''}> A narrative was submitted but I haven't added it</label>` : ''}
         ${nr.meta.type === 'revised' ? `
           ${fld('Compensation events implemented since the last acceptance', `<input data-nr="implementedCEs" value="${esc(nr.meta.implementedCEs)}" placeholder="Optional, e.g. CE-12, CE-15">`)}
           <div class="accepted">${acc
@@ -100,15 +151,20 @@
             <input type="file" id="acceptedFile" hidden accept=".xer,.xml,.mpp"></div>` : ''}
         <button class="btn primary big wide" data-action="run">Run review</button>`;
     }
+    const docChips = `<div class="chips">
+      <span class="chipx ${hasCD ? 'on' : ''}">${hasCD ? ICON.check : ICON.doc} Contract Data</span>
+      <span class="chipx ${hasScope ? 'on' : ''}">${hasScope ? ICON.check : ICON.doc} Scope</span>
+      ${docs.filter(d => d.label === 'Other').length ? `<span class="chipx on">${ICON.check} ${docs.filter(d => d.label === 'Other').length} other</span>` : ''}
+      <a href="#" class="link" data-action="tab" data-tab="project">${hasCD && hasScope ? 'Manage' : 'Add contract documents'}</a></div>`;
     return `<div class="narrow">
-      <div class="pagehead"><h1>Review a ${esc(t.doc || 'programme')}</h1></div>
-      ${needsDates ? `<div class="note warn">Add the contract dates on the <a href="#" data-action="tab" data-tab="project">Project</a> tab so they can be checked.</div>` : ''}
-      <div class="panel stack">${form}</div>
+      <div class="pagehead"><div><h1>Review a ${esc(t.doc || 'programme')}</h1><p class="sub">${esc(p.name)} · ${esc(t.short || '')}${p.mainOption ? ` Option ${esc(p.mainOption)}` : ''}</p></div></div>
+      <div class="panel stack hero-panel">
+        <div class="docs-line"><span class="muted">Reviewed against</span>${docChips}</div>
+        ${form}
+      </div>
       ${hist ? `<div class="section-title">Previous reviews</div><div class="panel history">${hist}</div>` : ''}
     </div>`;
   }
-  const fld = (label, control) => `<label class="fld"><span>${label}</span>${control}</label>`;
-  const fileRow = (f, action) => `<div class="file"><span class="ext">${esc(f.name.split('.').pop())}</span><span class="nm" title="${esc(f.name)}">${esc(f.name)}</span><span class="meta">${size(f.size)}</span><button class="icon" data-action="${action}" title="Remove">✕</button></div>`;
 
   function vProject() {
     const p = S.p, d = p.dates, c = terms(), sc = p.scope;
@@ -119,23 +175,42 @@
       ${B(`dates.${key}.${i}.date`, x.date, 'date')}
       <button class="icon" data-action="del-row" data-key="${key}" data-i="${i}" title="Remove">✕</button></div>`).join('')}</div>
       <button class="btn small ghost" data-action="add-row" data-key="${key}">＋ Add</button>`;
+    const group = label => {
+      const list = p.documents.filter(x => x.label === label);
+      return `<div class="docgroup"><div class="dg-head"><b>${label}</b>${list.length ? `<span class="count">${list.length}</span>` : ''}</div>
+        ${list.map(x => `<div class="file"><span class="ext">${esc(x.name.split('.').pop())}</span><span class="nm" title="${esc(x.name)}">${esc(x.name)}</span><span class="meta">${x.pages ? `${x.pages} pages` : size(x.size)}</span><button class="icon" data-action="del-doc" data-id="${x.id}" title="Remove">✕</button></div>`).join('')}
+        ${S.docBusy === label ? `<div class="drop slim busy"><span class="spinner sm"></span> ${esc(S.docMsg || 'Reading…')}</div>` : `<div class="drop slim" data-drop="doc" data-label="${label}">Drop ${label === 'Other' ? 'documents' : `the ${label}`} · PDF or Word<input type="file" hidden multiple accept=".pdf,.docx,.txt"></div>`}</div>`;
+    };
+    const found = S.cd?.contractData?.found || {};
+    const fKeys = Object.keys(found);
+    const derived = S.cd?.scope?.derived || {};
+    const fmtVal = (k, v) => Array.isArray(v) ? v.map(x => (x.description ? `${x.description}: ${fd(x.date)}` : x)).join('; ') : /Date$/.test(k) ? fd(v) : esc(v);
+    const LABELS = { startingDate: 'Starting Date', completionDate: 'Completion Date', contractDate: 'Contract Date', accessDates: 'Access dates', keyDates: 'Key Dates', mainOption: 'Main Option', secondaryOptions: 'Secondary Options', firstProgrammeWeeks: 'First programme within (weeks)', revisedIntervalWeeks: 'Revised programme interval (weeks)', periodForReplyWeeks: 'Period for reply (weeks)', sections: 'Sections' };
+    const cdBox = fKeys.length ? `<div class="found"><div class="found-h">${ICON.info}<b>Found in the Contract Data</b><span class="sp"></span><button class="btn small" data-action="use-cd">Use these details</button></div>
+      <div class="kv">${fKeys.map(k => `<div><span>${LABELS[k] || k}</span><b>${fmtVal(k, found[k])}</b></div>`).join('')}</div>
+      ${Object.keys(derived).length ? `<div class="found-note">The Scope asks for: ${[derived.format && (derived.format === 'xer' ? 'Primavera P6 format' : 'Microsoft Project format'), derived.resourced && 'a resourced programme', derived.narrative && 'a narrative', derived.maxDuration && `activities no longer than ${derived.maxDuration} days`].filter(Boolean).join(', ')}. These are applied in reviews unless you set them below.</div>` : ''}</div>`
+      : p.documents.some(x => x.label === 'Contract Data') ? `<div class="found muted-box">${ICON.info} Couldn't find the standard Contract Data wording in the uploaded file. Enter the dates below.</div>` : '';
+
     return `<div class="narrow">
-      <div class="pagehead"><h1>Project</h1><span class="sub">Saved automatically</span></div>
-      <div class="panel">
-        <div class="section-title">Details</div>
+      <div class="pagehead"><div><h1>${esc(p.name)}</h1><p class="sub">Project information · saved automatically</p></div></div>
+
+      <div class="panel">${head('doc', 'Contract documents', 'Read in your browser and used in every review. The Contract Data fills in dates and Options; the Scope supplies the programme requirements.')}
+        <div class="docgrid">${group('Contract Data')}${group('Scope')}${group('Other')}</div>
+        ${cdBox}
+      </div>
+
+      <div class="panel">${head('info', 'Details')}
         <div class="grid two">
           ${fld('Project name', B('name', p.name))}${fld('Reference', B('ref', p.ref))}
           ${fld('Client', B('client', p.client))}${fld(esc(c.submitter || 'Contractor'), B('contractor', p.contractor))}
           ${fld(`${esc(c.acceptor || 'Project Manager')} name`, B('acceptorName', p.acceptorName))}
-        </div>
-        <div class="section-title">Contract</div>
-        <div class="grid two">
           ${fld('Form of contract', `<select data-path="contract">${Object.entries(S.state.contracts).map(([k, v]) => `<option value="${k}"${p.contract === k ? ' selected' : ''}>${esc(v.label)}</option>`).join('')}</select>`)}
           ${fld('Main Option', `<select data-path="mainOption">${(c.options || []).map(o => `<option${p.mainOption === o ? ' selected' : ''}>${o}</option>`).join('')}</select>`)}
+          <label class="chk" style="align-self:end;padding-bottom:10px"><input type="checkbox" data-path="secondary.x5" ${p.secondary?.x5 ? 'checked' : ''}> X5 Sectional Completion</label>
         </div>
-        <label class="chk" style="margin-top:12px"><input type="checkbox" data-path="secondary.x5" ${p.secondary.x5 ? 'checked' : ''}> X5 Sectional Completion</label>
+      </div>
 
-        <div class="section-title">Contract dates</div>
+      <div class="panel">${head('cal', 'Contract dates', 'Leave blank to use the dates read from the Contract Data.')}
         <div class="grid two">
           ${fld('Starting Date', B('dates.startingDate', d.startingDate, 'date'))}
           ${fld('Completion Date', B('dates.completionDate', d.completionDate, 'date'))}
@@ -143,16 +218,17 @@
         </div>
         <div class="sub-title">Access dates</div>${rows('accessDates', false, 'Part of the Site')}
         <div class="sub-title">Key Dates</div>${rows('keyDates', true, 'Condition to be met')}
-        ${p.secondary.x5 ? `<div class="sub-title">Sections</div>${rows('sections', true, 'Section')}` : ''}
+        ${p.secondary?.x5 ? `<div class="sub-title">Sections</div>${rows('sections', true, 'Section')}` : ''}
+      </div>
 
-        <div class="section-title">What the Scope requires of the programme</div>
+      <div class="panel">${head('check', 'Programme requirements', 'Set these to override what the Scope document says.')}
         <div class="grid two">
-          ${fld('File format', `<select data-path="scope.format"><option value="">Any</option><option value="xer"${sc.format === 'xer' ? ' selected' : ''}>Primavera P6 (.xer)</option><option value="msp"${sc.format === 'msp' ? ' selected' : ''}>Microsoft Project</option></select>`)}
-          ${fld('Longest activity allowed (days)', B('scope.maxDuration', sc.maxDuration, 'number', 'min="0" placeholder="No limit"'))}
+          ${fld('File format', `<select data-path="scope.format"><option value="">${derived.format ? `From the Scope (${derived.format === 'xer' ? 'P6' : 'MS Project'})` : 'Any'}</option><option value="xer"${sc.format === 'xer' ? ' selected' : ''}>Primavera P6 (.xer)</option><option value="msp"${sc.format === 'msp' ? ' selected' : ''}>Microsoft Project</option></select>`)}
+          ${fld('Longest activity allowed (days)', B('scope.maxDuration', sc.maxDuration, 'number', `min="0" placeholder="${derived.maxDuration ? `${derived.maxDuration} (from the Scope)` : 'No limit'}"`))}
         </div>
         <div class="checks">
-          <label class="chk"><input type="checkbox" data-path="scope.resourced" ${sc.resourced ? 'checked' : ''}> Resource-loaded</label>
-          <label class="chk"><input type="checkbox" data-path="scope.narrative" ${sc.narrative ? 'checked' : ''}> Narrative with each submission</label>
+          <label class="chk"><input type="checkbox" data-path="scope.resourced" ${sc.resourced ? 'checked' : ''}> Resource-loaded${derived.resourced && !sc.resourced ? ' <span class="faint">(Scope asks for this)</span>' : ''}</label>
+          <label class="chk"><input type="checkbox" data-path="scope.narrative" ${sc.narrative ? 'checked' : ''}> Narrative with each submission${derived.narrative && !sc.narrative ? ' <span class="faint">(Scope asks for this)</span>' : ''}</label>
         </div>
       </div>
       <div class="foot-actions"><button class="btn ghost danger small" data-action="delete-project">Delete project</button></div>
@@ -195,7 +271,7 @@
     }
     if (el.dataset.nr) S.nr.meta[el.dataset.nr] = el.value;
     if (el.dataset.nrCheck) S.nr.meta[el.dataset.nrCheck] = el.checked;
-    if (el.type === 'file' && el.closest('[data-drop]') && el.files[0]) handleDrop(el.closest('[data-drop]'), el.files[0]);
+    if (el.type === 'file' && el.closest('[data-drop]') && el.files.length) handleDrop(el.closest('[data-drop]'), [...el.files]);
   });
   document.addEventListener('input', e => { if (e.target.dataset.nr) S.nr.meta[e.target.dataset.nr] = e.target.value; });
 
@@ -204,17 +280,35 @@
       z.addEventListener('click', ev => { if (ev.target.tagName !== 'INPUT') z.querySelector('input').click(); });
       z.addEventListener('dragover', ev => { ev.preventDefault(); z.classList.add('over'); });
       z.addEventListener('dragleave', () => z.classList.remove('over'));
-      z.addEventListener('drop', ev => { ev.preventDefault(); z.classList.remove('over'); if (ev.dataTransfer.files[0]) handleDrop(z, ev.dataTransfer.files[0]); });
+      z.addEventListener('drop', ev => { ev.preventDefault(); z.classList.remove('over'); if (ev.dataTransfer.files.length) handleDrop(z, [...ev.dataTransfer.files]); });
     });
   }
-  async function handleDrop(zone, file) {
-    if (/\.(pdf|pp)$/i.test(file.name)) {
-      return toast(/\.pp$/i.test(file.name) ? 'Asta .pp files can\'t be read. Ask for a P6 .xer or MS Project export.' : `A PDF can't be checked. Ask for the native file (${FORMATS}).`);
+  async function readDoc(file, label) {
+    const pages = await Docs.extract(file, m => { S.docMsg = m; const b = main.querySelector('.drop.busy'); if (b) b.lastChild.textContent = ' ' + m; });
+    if (!pages.join('').trim()) throw new Error(`${file.name} has no readable text (it may be a scanned image). Use a text-based PDF or the Word version.`);
+    return { name: file.name, size: file.size, pages, pagesCount: pages.length, label };
+  }
+  async function handleDrop(zone, files) {
+    const kind = zone.dataset.drop;
+    if (kind === 'programme') {
+      const file = files[0];
+      if (/\.(pdf|pp)$/i.test(file.name)) return toast(/\.pp$/i.test(file.name) ? 'Asta .pp files can\'t be read. Ask for a P6 .xer or MS Project export.' : `A PDF can't be checked. Ask for the native file (${FORMATS}).`);
+      if (WEB && /\.mpp$/i.test(file.name)) return toast('The web version can\'t open .mpp files. In MS Project use File > Save As and choose XML Format, then add the .xml.');
+      zone.innerHTML = `<b>Adding…</b>${esc(file.name)}`;
+      try { S.nr.file = await upload(file, 'upload'); } catch (e) { toast(e.message); }
+      return render();
     }
-    if (WEB && /\.mpp$/i.test(file.name)) return toast('The web version can\'t open .mpp files. In MS Project use File > Save As and choose XML Format, then add the .xml.');
-    zone.innerHTML = `<b>Uploading…</b>${esc(file.name)}`;
-    try { S.nr.file = await upload(file, 'upload'); } catch (e) { toast(e.message); }
-    render();
+    const label = kind === 'narrative' ? 'Narrative' : zone.dataset.label;
+    S.docBusy = label; S.docMsg = 'Reading…'; render();
+    try {
+      for (const f of files) {
+        const d = await readDoc(f, label);
+        if (kind === 'narrative') S.nr.narratives.push(d);
+        else { const np = await api('POST', `/api/projects/${S.p.id}/documents`, { label, name: d.name, size: d.size, pages: d.pages }); S.p.documents = np.documents; }
+      }
+      if (kind === 'doc') { await loadContractData(); toast(label === 'Contract Data' && S.cd?.contractData ? 'Contract Data read. Check the details found below.' : `${label} added.`); }
+    } catch (e) { toast(e.message); }
+    S.docBusy = null; render();
   }
   async function setAccepted(file) {
     toast('Saving the Accepted Programme…');
@@ -223,15 +317,31 @@
   }
 
   const ACTIONS = {
-    tab: el => { S.tab = el.dataset.tab; location.hash = ''; render(); },
+    tab: async el => { S.tab = el.dataset.tab; location.hash = ''; if (S.tab === 'project' && !S.cd) await loadContractData(); render(); },
+    theme: () => toggleTheme(),
     'new-project': () => newProjectModal(),
     'nr-type': el => { S.nr.meta.type = el.dataset.v; render(); },
     'clear-file': () => { S.nr.file = null; render(); },
+    'clear-narr': el => { S.nr.narratives.splice(+el.dataset.i, 1); render(); },
     'pick-accepted': () => document.getElementById('acceptedFile').click(),
     'add-row': el => { (S.p.dates[el.dataset.key] = S.p.dates[el.dataset.key] || []).push({ ref: '', description: '', date: null }); save(); render(); },
     'del-row': el => { S.p.dates[el.dataset.key].splice(+el.dataset.i, 1); save(); render(); },
+    'del-doc': async el => {
+      const np = await api('DELETE', `/api/projects/${S.p.id}/documents/${el.dataset.id}`);
+      S.p.documents = np.documents || []; await loadContractData(); render();
+    },
+    'use-cd': () => {
+      const f = S.cd?.contractData?.found || {};
+      if (f.startingDate) S.p.dates.startingDate = f.startingDate;
+      if (f.completionDate) S.p.dates.completionDate = f.completionDate;
+      if (f.accessDates) S.p.dates.accessDates = f.accessDates.map(x => ({ ...x }));
+      if (f.keyDates) S.p.dates.keyDates = f.keyDates.map(x => ({ ...x }));
+      if (f.mainOption && terms().options?.includes(f.mainOption)) S.p.mainOption = f.mainOption;
+      if (f.secondaryOptions?.includes('X5')) { S.p.secondary = { ...(S.p.secondary || {}), x5: true }; if (f.sections) S.p.dates.sections = f.sections.map(x => ({ ...x })); }
+      save(); render(); toast('Project details updated from the Contract Data.');
+    },
     'delete-project': async () => {
-      if (!confirm(`Delete "${S.p.name}" and all its reviews? This cannot be undone.`)) return;
+      if (!confirm(`Delete "${S.p.name}" with all its reviews and documents? This cannot be undone.`)) return;
       await api('DELETE', `/api/projects/${S.p.id}`); S.p = null; await loadState(); render();
     },
     run: () => runReview(),
@@ -257,9 +367,10 @@
   async function runReview() {
     S.busy = true; render();
     try {
-      const { jobId } = await api('POST', `/api/projects/${S.p.id}/reviews`, { programmeFileId: S.nr.file.id, meta: S.nr.meta });
+      const body = { programmeFileId: S.nr.file.id, meta: { ...S.nr.meta, narrative: S.nr.meta.narrative || S.nr.narratives.length > 0 }, narrativeDocs: S.nr.narratives.map(n => ({ name: n.name, pages: n.pages })) };
+      const { jobId } = await api('POST', `/api/projects/${S.p.id}/reviews`, body);
       for (;;) {
-        await new Promise(r => setTimeout(r, 700));
+        await new Promise(r => setTimeout(r, 600));
         const j = await api('GET', `/api/jobs/${jobId}`);
         if (j.status === 'done') { S.busy = false; await openProject(S.p.id); S.nr = { pid: S.p.id, ...freshReview() }; location.hash = `#/r/${j.reviewId}`; return; }
         if (j.status === 'error') throw new Error(j.error);
@@ -277,6 +388,7 @@
     openModal(`<h2>New project</h2>
       ${fld('Project name', '<input id="np-name" autofocus placeholder="e.g. A4 Bath Road Cycleway">')}
       <div style="margin-top:12px">${fld('Form of contract', `<select id="np-contract">${Object.entries(S.state.contracts).map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join('')}</select>`)}</div>
+      <p class="muted" style="font-size:13px;margin:14px 0 0">Next, add the Contract Data and Scope. The dates and Options are read from them for you.</p>
       <div class="actions"><button class="btn ghost" data-action="close">Cancel</button><button class="btn primary" data-action="create">Create</button></div>`);
   }
   const MODAL = {
@@ -296,6 +408,7 @@
   function toast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.hidden = false; clearTimeout(tt); tt = setTimeout(() => { t.hidden = true; }, 4500); }
 
   (async function start() {
+    initTheme();
     try { await loadState(); } catch (e) { main.innerHTML = `<div class="narrow"><div class="panel">Could not reach the app: ${esc(e.message)}</div></div>`; return; }
     let last = null; try { last = localStorage.getItem('pr.last'); } catch { /* ignore */ }
     const id = (S.state.projects.find(p => p.id === last) || S.state.projects[0])?.id;

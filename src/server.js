@@ -8,9 +8,10 @@ const { readProgramme } = require('./parsers');
 const { analyse } = require('./analysis');
 const { framework, CONTRACTS } = require('./contracts');
 const { uid } = require('./util');
+const { prepare } = require('./documents');
 
 const VERSION = '1.0.0';
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
 const jobs = new Map();
 
 function send(res, code, obj) {
@@ -25,7 +26,16 @@ function body(req, limit = 300 * 1024 * 1024) {
     req.on('error', reject);
   });
 }
-const json = async req => { const b = await body(req, 5 * 1024 * 1024); return b.length ? JSON.parse(b.toString('utf8')) : {}; };
+const json = async req => { const b = await body(req, 120 * 1024 * 1024); return b.length ? JSON.parse(b.toString('utf8')) : {}; };
+
+// Contract documents are stored as page text (extracted in the browser) next to the project.
+function loadDocs(p) {
+  return (p.documents || []).map(d => {
+    let pages = [];
+    try { pages = JSON.parse(fs.readFileSync(store.filePath(p.id, d.file), 'utf8')); } catch { /* missing */ }
+    return { label: d.label, name: d.name, pages };
+  });
+}
 
 async function runReview(job, project, reqBody) {
   const p = project;
@@ -47,12 +57,13 @@ async function runReview(job, project, reqBody) {
   }
 
   job.message = 'Checking the programme…';
-  const analysis = analyse(programme, p, { ...meta, sourceFormat: programme.source }, accepted);
+  const narratives = (reqBody.narrativeDocs || []).map(n => ({ label: 'Narrative', name: n.name, pages: n.pages || [] }));
+  const analysis = analyse(programme, p, { ...meta, sourceFormat: programme.source }, accepted, [...loadDocs(p), ...narratives]);
 
   const review = {
     id: uid(), createdAt: new Date().toISOString(), meta,
     contract: { key: fw.key, label: fw.label, short: fw.short, terms: fw.terms, clauses: fw.clauses, items: fw.items, revisedItems: fw.revisedItems, reasons: fw.reasons, notes: fw.notes },
-    project: { name: p.name, ref: p.ref, client: p.client, contractor: p.contractor, acceptorName: p.acceptorName, mainOption: p.mainOption, dates: p.dates, secondary: p.secondary, scope: p.scope || {} },
+    project: { name: p.name, ref: p.ref, client: p.client, contractor: p.contractor, acceptorName: p.acceptorName, mainOption: p.mainOption || analysis.documents.contractData?.found.mainOption, dates: analysis.documents.effectiveDates, secondary: p.secondary, scope: analysis.documents.scopeApplied || {} },
     programme: { name: progFile.name, source: programme.source, dataDate: programme.dataDate || null, activities: programme.activities.length, relationships: programme.relationships.length, warnings: programme.warnings || [] },
     accepted: accepted ? { name: p.accepted.name } : null,
     analysis, notes: job.notes,
@@ -106,6 +117,23 @@ async function api(req, res, parts, query) {
     }
     store.saveProject(p);
     return send(res, 200, f);
+  }
+  if (b === 'documents' && !c && req.method === 'POST') {
+    const d = await json(req);
+    const f = store.saveFile(id, `${d.name}.pages.json`, Buffer.from(JSON.stringify(d.pages || [])));
+    p.documents = p.documents || [];
+    p.documents.push({ id: f.id, file: f.file, label: d.label || 'Other', name: d.name, size: d.size || 0, pages: (d.pages || []).length, added: f.added });
+    store.saveProject(p);
+    return send(res, 200, { ...p, reviews: store.listReviews(id) });
+  }
+  if (b === 'documents' && c && req.method === 'DELETE') {
+    const d = (p.documents || []).find(x => x.id === c);
+    if (d) { store.deleteFile(id, d.file); p.documents = p.documents.filter(x => x.id !== c); store.saveProject(p); }
+    return send(res, 200, { ...p, reviews: store.listReviews(id) });
+  }
+  if (b === 'contract-data' && req.method === 'GET') {
+    const r = prepare(p, loadDocs(p));
+    return send(res, 200, { contractData: r.contractData, scope: r.scope ? { derived: r.scope.derived, count: r.scope.total } : null });
   }
   if (b === 'accepted' && req.method === 'DELETE') {
     if (p.accepted) store.deleteFile(id, p.accepted.file);

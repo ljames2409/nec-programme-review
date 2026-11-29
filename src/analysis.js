@@ -2,6 +2,7 @@
 // Automatic checks on a normalised programme: schedule quality (DCMA-style metrics), contract dates,
 // clause 31.2 content indicators, critical path, and comparison with the Accepted Programme.
 const { daysBetween, round1, pct } = require('./util');
+const { prepare } = require('./documents');
 
 const HIGH = 44; // working days, the usual high float / high duration threshold
 const ref = a => ({ code: a.code, name: a.name, start: a.start, finish: a.finish, tf: a.totalFloatDays });
@@ -39,7 +40,10 @@ function matchMilestone(acts, item, extra, must) {
   return bestScore >= 2 || (bestScore >= 1 && want.length <= 2) ? best : null;
 }
 
-function analyse(prog, project, meta = {}, accepted = null) {
+function analyse(prog, projectIn, meta = {}, accepted = null, docsIn = []) {
+  // Contract documents fill gaps in the project information and add Scope and narrative evidence.
+  const docs = prepare(projectIn, docsIn);
+  const project = docs.project;
   const acts = prog.activities.filter(a => a.type !== 'wbs_summary');
   const byKey = Object.fromEntries(acts.map(a => [a.key, a]));
   const rels = prog.relationships.filter(r => byKey[r.pred] && byKey[r.succ]);
@@ -252,7 +256,8 @@ function analyse(prog, project, meta = {}, accepted = null) {
   const findings = [];
   const F = (severity, category, title, detail, ground, list = [], recommendation = '') => findings.push({ severity, category, title, detail, ground, recommendation, activities: list.slice(0, 25).map(ref), count: list.length });
   const mt = id => metrics.find(m => m.id === id);
-  const narrative = !!(meta.narrative || meta.hasNarrative);
+  const narr = docs.narrative; // what a submitted narrative covers (text excerpts), if one was uploaded
+  const narrative = !!(meta.narrative || meta.hasNarrative || narr);
   if (!mt('criticalPath').pass) F('critical', 'logic', 'No continuous critical path to Completion', mt('criticalPath').detail + ' The programme cannot be relied on to show how delay to any activity affects Completion.', 'not_realistic', mt('criticalPath').list.map(x => work.find(a => a.code === x.code)).filter(Boolean),
     'Link the logic so that a continuous driving path runs from the data date to planned Completion, and remove any constraint that breaks it.');
   if (!mt('logic').pass) F('major', 'logic', 'Activities without logic', mt('logic').detail + ' Open-ended activities make the dates unreliable.', 'not_practicable', openEnds,
@@ -286,8 +291,22 @@ function analyse(prog, project, meta = {}, accepted = null) {
     else if (c.status === 'concern') F(c.item.startsWith('Completion') ? 'major' : 'minor', 'dates', c.item, c.assessment, null, act,
       c.item.startsWith('Completion') ? 'Explain the delay to planned Completion and show how it will be recovered or which compensation events it depends on.' : 'Review against the Contract Data.');
   }
-  if (!ind.tra.count) F('major', 'float_and_risk', 'No time risk allowances shown', 'No activities or allowances identified as time risk allowance. The programme must show provisions for time risk allowances.', 'missing_required_information', [],
+  if (!ind.tra.count && narr?.tra) F('minor', 'float_and_risk', 'Time risk allowances described only in the narrative', `The narrative refers to time risk allowance ("${narr.tra}") but no allowance can be identified in the programme itself.`, null, [],
+    'Show the time risk allowances in the programme, or identify which activity durations include them.');
+  else if (!ind.tra.count) F('major', 'float_and_risk', 'No time risk allowances shown', `No activities or allowances identified as time risk allowance${narr ? ', and the narrative does not mention them' : ''}. The programme must show provisions for time risk allowances.`, 'missing_required_information', [],
     'Identify the time risk allowances, either as separate activities or by stating which activity durations include them.');
+  if (narr && meta.type === 'revised') {
+    if (!narr.delays && comparison && (comparison.completionMovement > 0 || (comparison.bei != null && comparison.bei < 0.95))) F('major', 'progress_and_change', 'Narrative does not explain how delays will be dealt with', 'Progress is behind the Accepted Programme but the narrative does not describe the delay or any recovery.', 'missing_required_information', [], 'Explain in the narrative how the Contractor plans to deal with the delays (clause 32.1).');
+    if (!narr.ces && meta.implementedCEs) F('minor', 'progress_and_change', 'Narrative does not mention the implemented compensation events', `Implemented compensation events (${meta.implementedCEs}) are not referred to in the narrative.`, null, [], 'Describe how each implemented compensation event is shown in the programme.');
+  }
+  // Revised programme submitted later than the interval in the Contract Data.
+  if (meta.type === 'revised' && docs.revisedIntervalWeeks && accepted?.dataDate && dd) {
+    const gap = daysBetween(accepted.dataDate, dd);
+    if (gap > docs.revisedIntervalWeeks * 7 + 7) F('minor', 'procedures', 'Revised programme later than the Contract Data interval', `The Contract Data requires revised programmes at intervals of no more than ${docs.revisedIntervalWeeks} weeks; the data dates are ${Math.round(gap / 7)} weeks apart.`, null, [], `Submit revised programmes at least every ${docs.revisedIntervalWeeks} weeks.`);
+  }
+  for (const c of docs.contractData?.compare || []) {
+    if (c.status === 'differs') F('observation', 'dates', `${c.item} differs from the Contract Data`, `The project information says ${c.project}; the Contract Data says ${c.contractData}. The project information was used for this review.`, null);
+  }
   if (!ind.others.count) F('major', 'client_and_others', 'Work of the Client and Others not shown', 'No activities for the Client, Others, utilities or approvals were found.', 'missing_required_information', [],
     'Show the work of the Client and Others (utilities, statutory bodies, other contractors) and the dates the Contractor needs information, access and acceptances.');
   if (!ind.hs.count) F('minor', 'health_and_safety', 'Health and safety provisions not evident', 'No activities relating to health and safety requirements (e.g. CDM, RAMS, traffic management) were found.', 'missing_required_information', [],
@@ -309,7 +328,8 @@ function analyse(prog, project, meta = {}, accepted = null) {
   // Scope requirements the user has ticked for this project.
   const sc = project.scope || {};
   const fmt = meta.sourceFormat;
-  if (sc.format === 'xer' && fmt !== 'xer') F('major', 'scope_compliance', 'Not submitted in the required format', `The Scope requires a Primavera P6 (.xer) file; a ${fmt === 'mpp' || fmt === 'mspxml' ? 'Microsoft Project' : fmt} file was submitted.`, 'not_compliant_with_scope', [], 'Resubmit in Primavera P6 (.xer) format.');
+  const fromScope = k => (docs.scope?.source?.[k] === 'Scope document' ? ' (from the Scope document)' : '');
+  if (sc.format === 'xer' && fmt !== 'xer') F('major', 'scope_compliance', 'Not submitted in the required format', `The Scope${fromScope('format')} requires a Primavera P6 (.xer) file; a ${fmt === 'mpp' || fmt === 'mspxml' ? 'Microsoft Project' : fmt} file was submitted.`, 'not_compliant_with_scope', [], 'Resubmit in Primavera P6 (.xer) format.');
   if (sc.format === 'msp' && fmt !== 'mpp' && fmt !== 'mspxml') F('major', 'scope_compliance', 'Not submitted in the required format', `The Scope requires a Microsoft Project file; a ${fmt} file was submitted.`, 'not_compliant_with_scope', [], 'Resubmit in Microsoft Project format.');
   if (sc.resourced && resPct < 80) F('major', 'scope_compliance', 'Programme not resource-loaded', `The Scope requires a resourced programme; ${round1(resPct)}% of incomplete activities have resources.`, 'not_compliant_with_scope', [], 'Resource-load the programme with labour and principal Plant.');
   if (sc.narrative && !narrative) F('major', 'scope_compliance', 'No programme narrative', 'The Scope requires a narrative with the programme and none was submitted.', 'not_compliant_with_scope', [], 'Submit the programme narrative with the programme.');
@@ -334,7 +354,8 @@ function analyse(prog, project, meta = {}, accepted = null) {
     },
     metrics, dateChecks, indicators: ind,
     criticalPath: path.map(ref),
-    comparison, findings, verdict
+    comparison, findings, verdict,
+    documents: { list: docs.list, contractData: docs.contractData, scope: docs.scope, narrative: narr, scopeApplied: project.scope, effectiveDates: project.dates }
   };
 }
 

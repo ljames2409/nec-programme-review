@@ -17,6 +17,8 @@ require('esbuild').buildSync({
 for (const f of fs.readdirSync(path.join(root, 'public'))) {
   if (f !== 'index.html') fs.copyFileSync(path.join(root, 'public', f), path.join(out, f));
 }
+// pdf.js reads PDF contract documents in the browser.
+for (const f of ['pdf.min.mjs', 'pdf.worker.min.mjs']) fs.copyFileSync(path.join(root, 'node_modules', 'pdfjs-dist', 'build', f), path.join(out, f));
 const html = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8')
   .replace('<script src="report.js"></script>', '<script src="engine.js"></script>\n<script src="report.js"></script>');
 if (!html.includes('engine.js')) throw new Error('Could not add engine.js to index.html');

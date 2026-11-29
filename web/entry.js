@@ -8,8 +8,18 @@ const { analyse } = require('../src/analysis');
 const { framework, CONTRACTS } = require('../src/contracts');
 const { newProject } = require('../src/project');
 const { uid } = require('../src/util');
+const { prepare } = require('../src/documents');
 
-const VERSION = '1.1.0-web';
+const VERSION = '1.2.0-web';
+
+async function loadDocs(p) {
+  const out = [];
+  for (const d of p.documents || []) {
+    const f = await get('files', d.id);
+    out.push({ label: d.label, name: d.name, pages: f?.pages || [] });
+  }
+  return out;
+}
 
 // ---------- IndexedDB ----------
 let dbp;
@@ -80,11 +90,12 @@ async function runReview(p, body) {
     const af = await get('files', p.accepted.id);
     try { accepted = af ? readProgramme(af.name, af.bytes) : null; } catch (e) { notes.push(`The Accepted Programme could not be read: ${e.message}`); }
   }
-  const analysis = analyse(programme, p, { ...meta, sourceFormat: programme.source }, accepted);
+  const narratives = (body.narrativeDocs || []).map(n => ({ label: 'Narrative', name: n.name, pages: n.pages || [] }));
+  const analysis = analyse(programme, p, { ...meta, sourceFormat: programme.source }, accepted, [...await loadDocs(p), ...narratives]);
   const review = {
     id: uid(), projectId: p.id, createdAt: new Date().toISOString(), meta,
     contract: { key: fw.key, label: fw.label, short: fw.short, terms: fw.terms, clauses: fw.clauses, items: fw.items, revisedItems: fw.revisedItems, reasons: fw.reasons, notes: fw.notes },
-    project: { name: p.name, ref: p.ref, client: p.client, contractor: p.contractor, acceptorName: p.acceptorName, mainOption: p.mainOption, dates: p.dates, secondary: p.secondary, scope: p.scope || {} },
+    project: { name: p.name, ref: p.ref, client: p.client, contractor: p.contractor, acceptorName: p.acceptorName, mainOption: p.mainOption || analysis.documents.contractData?.found.mainOption, dates: analysis.documents.effectiveDates, secondary: p.secondary, scope: analysis.documents.scopeApplied || {} },
     programme: { name: file.name, source: programme.source, dataDate: programme.dataDate || null, activities: programme.activities.length, relationships: programme.relationships.length, warnings: programme.warnings || [] },
     accepted: accepted ? { name: p.accepted.name } : null,
     analysis, notes, verdict: analysis.verdict
@@ -124,6 +135,7 @@ async function request(method, url, body) {
   if (!b && method === 'DELETE') {
     for (const r of (await all('reviews')).filter(r => r.projectId === id)) await del('reviews', r.id);
     if (p.accepted) await del('files', p.accepted.id);
+    for (const d of p.documents || []) await del('files', d.id);
     await del('projects', id);
     return { ok: true };
   }
@@ -141,6 +153,24 @@ async function request(method, url, body) {
       await put('files', { ...f, bytes });
     }
     return f;
+  }
+  if (b === 'documents' && !c && method === 'POST') {
+    const f = { id: uid(), pages: body.pages || [] };
+    await put('files', f);
+    p.documents = p.documents || [];
+    p.documents.push({ id: f.id, label: body.label || 'Other', name: body.name, size: body.size || 0, pages: f.pages.length, added: new Date().toISOString() });
+    await put('projects', p);
+    return projectWithReviews(id);
+  }
+  if (b === 'documents' && c && method === 'DELETE') {
+    await del('files', c);
+    p.documents = (p.documents || []).filter(x => x.id !== c);
+    await put('projects', p);
+    return projectWithReviews(id);
+  }
+  if (b === 'contract-data' && method === 'GET') {
+    const r = prepare(p, await loadDocs(p));
+    return { contractData: r.contractData, scope: r.scope ? { derived: r.scope.derived, count: r.scope.total } : null };
   }
   if (b === 'accepted' && method === 'DELETE') {
     if (p.accepted) await del('files', p.accepted.id);
