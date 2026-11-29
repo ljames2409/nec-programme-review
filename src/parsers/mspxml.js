@@ -22,7 +22,7 @@ const CONSTRAINT = { 0: null, 1: 'As late as possible', 2: 'Must start on', 3: '
 const HARD = new Set([2, 3, 5, 7]);
 
 function parseMspXml(buf) {
-  const xml = buf.toString('utf8');
+  const xml = new TextDecoder('utf-8').decode(buf);
   if (!/<Project[\s>]/.test(xml) || !/schemas\.microsoft\.com\/project/.test(xml)) throw new Error('This XML file is not a Microsoft Project XML export.');
   const warnings = [];
   const head = xml.split(/<Tasks>/)[0];

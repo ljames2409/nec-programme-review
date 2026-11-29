@@ -115,7 +115,7 @@ function parseXer(buf) {
     dataDate: isoDate(proj.last_recalc_date || proj.next_data_date),
     projectStart: isoDate(proj.plan_start_date),
     projectFinish: isoDate(proj.scd_end_date),
-    exportedBy: buf.toString('latin1', 0, 300).split(/\r?\n/)[0].split('\t').slice(5, 6)[0] || '',
+    exportedBy: new TextDecoder('windows-1252').decode(buf.subarray(0, 300)).split(/\r?\n/)[0].split('\t').slice(5, 6)[0] || '',
     calendars: Object.values(cal).map(c => ({ name: c.name, hoursPerDay: c.hpd })),
     activities,
     relationships,

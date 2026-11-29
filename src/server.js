@@ -91,10 +91,9 @@ async function api(req, res, parts, query) {
 
   if (b === 'files' && req.method === 'POST') {
     const name = String(query.get('name') || 'file');
-    const kind = String(query.get('kind') || 'upload'); // 'document' | 'accepted' | 'upload'
+    const kind = String(query.get('kind') || 'upload'); // 'accepted' | 'upload'
     const f = store.saveFile(id, name, await body(req));
-    if (kind === 'document') { p.documents.push({ ...f, label: query.get('label') || 'Other' }); }
-    else if (kind === 'accepted') {
+    if (kind === 'accepted') {
       if (p.accepted) store.deleteFile(id, p.accepted.file);
       p.accepted = f;
       try {
@@ -108,11 +107,6 @@ async function api(req, res, parts, query) {
     store.saveProject(p);
     return send(res, 200, f);
   }
-  if (b === 'documents' && c && req.method === 'DELETE') {
-    const d = p.documents.find(x => x.id === c);
-    if (d) { store.deleteFile(id, d.file); p.documents = p.documents.filter(x => x.id !== c); store.saveProject(p); }
-    return send(res, 200, p);
-  }
   if (b === 'accepted' && req.method === 'DELETE') {
     if (p.accepted) store.deleteFile(id, p.accepted.file);
     p.accepted = null; store.saveProject(p);
@@ -120,7 +114,7 @@ async function api(req, res, parts, query) {
   }
   if (b === 'reviews' && !c && req.method === 'POST') {
     const reqBody = await json(req);
-    p._files = Object.fromEntries([...(p.uploads || []), ...p.documents].map(f => [f.id, f]));
+    p._files = Object.fromEntries((p.uploads || []).map(f => [f.id, f]));
     const job = { id: uid(), status: 'running', message: 'Starting…', notes: [], started: Date.now() };
     jobs.set(job.id, job);
     runReview(job, p, reqBody)

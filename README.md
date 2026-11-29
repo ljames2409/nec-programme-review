@@ -1,9 +1,16 @@
 # NEC Programme Review
 
-A Windows desktop tool that checks a contractor's programme against an NEC contract and produces a detailed acceptance report. Everything runs offline on your PC.
+Checks a contractor's programme against an NEC contract and produces a detailed acceptance report.
 
-## Using it
-Double-click **NEC Programme Review.exe**. It opens the app in your browser. Keep the small black window open while you work; close it to stop.
+There are two ways to use it:
+- **Web version:** https://ljames2409.github.io/Programme-Review/
+  - It runs entirely in your browser. Projects and programmes are stored in that browser only and are never uploaded.
+  - .mpp files must be saved as XML in MS Project first.
+- **Desktop version:** double-click **NEC Programme Review.exe**. It opens the app in your browser.
+  - Keep the small black window open while you work; close it to stop.
+  - It can read .mpp files directly if MS Project is installed.
+
+Every push to `main` republishes the web version automatically (see `.github/workflows/pages.yml`).
 
 ### Project tab (once per project)
 Enter:
@@ -43,8 +50,9 @@ Requires Node.js 22 or later.
 
 ```
 npm install
-npm run build     # creates dist/NEC Programme Review.exe
-npm start         # or run without packaging
+npm run build       # desktop: creates dist/NEC Programme Review.exe
+npm start           # desktop: run without packaging
+npm run build:web   # web: builds ./site (try it with: node scripts/serve-web.js)
 ```
 
 ## Code layout
@@ -52,4 +60,5 @@ npm start         # or run without packaging
 - `src/analysis.js`: schedule checks, contract date checks, Accepted Programme comparison and findings
 - `src/contracts.js`: what each NEC contract requires of a programme (clauses paraphrased)
 - `src/server.js`, `src/store.js`, `src/main.js`: the local server and storage, and the .exe entry point
-- `public/`: the app (`app.js`) and the report (`report.js`)
+- `public/`: the app (`app.js`) and the report (`report.js`), shared by both versions
+- `web/entry.js`: the web version's in-browser engine, which uses browser storage in place of the server

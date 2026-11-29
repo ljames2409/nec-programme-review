@@ -19,16 +19,7 @@ const writeJson = (f, o) => { const tmp = f + '.tmp'; fs.writeFileSync(tmp, JSON
 function settings() { return readJson(path.join(ROOT, 'settings.json'), {}); }
 function saveSettings(s) { writeJson(path.join(ROOT, 'settings.json'), s); }
 
-function newProject(name) {
-  return {
-    id: uid(), name: name || 'New project', ref: '', client: '', contractor: '', acceptorName: '', location: '',
-    contract: 'ECC4', mainOption: 'A', acceptorRole: '',
-    secondary: { x5: false, x7: false, x16: false, other: '' },
-    dates: { contractDate: null, startingDate: null, accessDates: [], completionDate: null, currentCompletionDate: null, keyDates: [], sections: [] },
-    programmeRules: { firstWithinWeeks: null, intervalWeeks: null, replyWeeks: 2, scopeRequirements: '' },
-    documents: [], accepted: null, createdAt: new Date().toISOString()
-  };
-}
+const { newProject } = require('./project');
 
 function listProjects() {
   const dir = path.join(ROOT, 'projects');

@@ -4,8 +4,11 @@
   const main = document.getElementById('main');
   const S = { state: null, p: null, tab: 'review', review: null, busy: false, nr: null };
 
-  // ---------- server ----------
+  // ---------- server (desktop) or in-browser engine (web version) ----------
+  const WEB = !!window.LocalAPI;
+  const FORMATS = WEB ? 'P6 .xer · MS Project .xml' : 'P6 .xer · MS Project .mpp / .xml';
   async function api(method, url, body, raw) {
+    if (WEB) return window.LocalAPI.request(method, url, body);
     const r = await fetch(url, {
       method, cache: 'no-store',
       headers: raw ? { 'X-Programme-Review': '1' } : { 'Content-Type': 'application/json', 'X-Programme-Review': '1' },
@@ -64,7 +67,7 @@
 
   function vWelcome() {
     return `<div class="welcome"><h1>NEC programme review</h1>
-      <p>Check a Contractor's programme against the contract and get a detailed acceptance report. Everything runs on this PC.</p>
+      <p>Check a Contractor's programme against the contract and get a detailed acceptance report. ${WEB ? 'Your projects and programmes stay in this browser and are never uploaded.' : 'Everything runs on this PC.'}</p>
       <button class="btn primary big" data-action="new-project">Set up a project</button></div>`;
   }
 
@@ -79,7 +82,7 @@
 
     let form = '';
     if (!nr.file) {
-      form = `<div class="drop big" data-drop="programme"><b>Drop the programme here</b>or click to choose · P6 .xer · MS Project .mpp / .xml<input type="file" hidden accept=".xer,.xml,.mpp,.pdf,.pp"></div>`;
+      form = `<div class="drop big" data-drop="programme"><b>Drop the programme here</b>or click to choose · ${FORMATS}<input type="file" hidden accept=".xer,.xml,.mpp,.pdf,.pp"></div>`;
     } else {
       const acc = p.accepted;
       form = `${fileRow(nr.file, 'clear-file')}
@@ -206,8 +209,9 @@
   }
   async function handleDrop(zone, file) {
     if (/\.(pdf|pp)$/i.test(file.name)) {
-      return toast(/\.pp$/i.test(file.name) ? 'Asta .pp files can\'t be read. Ask for a P6 .xer or MS Project export.' : 'A PDF can\'t be checked. Ask for the native file (P6 .xer or MS Project .mpp / .xml).');
+      return toast(/\.pp$/i.test(file.name) ? 'Asta .pp files can\'t be read. Ask for a P6 .xer or MS Project export.' : `A PDF can't be checked. Ask for the native file (${FORMATS}).`);
     }
+    if (WEB && /\.mpp$/i.test(file.name)) return toast('The web version can\'t open .mpp files. In MS Project use File > Save As and choose XML Format, then add the .xml.');
     zone.innerHTML = `<b>Uploading…</b>${esc(file.name)}`;
     try { S.nr.file = await upload(file, 'upload'); } catch (e) { toast(e.message); }
     render();
