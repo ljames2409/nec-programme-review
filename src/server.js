@@ -11,6 +11,7 @@ const { uid } = require('./util');
 const { prepare, classify, applyContractData } = require('./documents');
 const { displayName } = require('./parsers/bytes');
 const acc = require('./accepted');
+const { analyseCeDocs } = require('./cedocs');
 const { scanRecords, buildAtDividingDate, recordsEffect } = require('./progress');
 const { toMspXml } = require('./export/mspdi');
 
@@ -65,6 +66,8 @@ async function runReview(job, project, reqBody) {
 
   job.message = 'Checking the programme…';
   const narratives = (reqBody.narrativeDocs || []).map(n => ({ label: 'Narrative', name: n.name, pages: n.pages || [] }));
+  // Compensation event documents (instruction, notification, drawings…) for a clause 62.2 review.
+  narratives.push(...(reqBody.ceDocs || []).map(n => ({ label: 'CE document', name: n.name, kind: n.kind || null, pages: n.pages || [] })));
   const analysis = analyse(programme, p, { ...meta, sourceFormat: programme.source, compareLabel: compare?.label, clauses: fw.clauses.ce }, earlier, [...loadDocs(p), ...narratives]);
 
   // Site records to the dividing date: how far progress moved planned Completion before the event, and the
@@ -206,6 +209,11 @@ async function api(req, res, parts, query) {
     const d = (p.documents || []).find(x => x.id === c);
     if (d) { store.deleteFile(id, d.file); p.documents = p.documents.filter(x => x.id !== c); store.saveProject(p); }
     return send(res, 200, { ...p, reviews: store.listReviews(id) });
+  }
+  if (b === 'ce-docs' && req.method === 'POST') {
+    const q = await json(req);
+    const r = analyseCeDocs((q.docs || []).map(d => ({ name: d.name, kind: d.kind || null, pages: d.pages || [] })), {});
+    return send(res, 200, r ? { list: r.list, suggestedDividingDate: r.suggestedDividingDate, suggestedRef: r.suggestedRef, instruction: r.instruction, notification: r.notification } : { list: [] });
   }
   if (b === 'contract-data' && req.method === 'GET') {
     const r = prepare(p, loadDocs(p));

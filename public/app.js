@@ -66,7 +66,7 @@
   const terms = () => S.state.contracts[S.p.contract] || {};
   const freshReview = () => {
     const type = S.p?.accepted || S.p?.reviews?.length ? 'revised' : 'first';
-    return { file: null, narratives: [], records: [], updateId: null, compare: defaultCompare(type), meta: { type, reference: '', submittedDate: today(), narrative: false, implementedCEs: '', ceRef: '', dividingDate: '', quotedDelay: '' } };
+    return { file: null, narratives: [], ceDocs: [], records: [], updateId: null, compare: defaultCompare(type), meta: { type, reference: '', submittedDate: today(), narrative: false, implementedCEs: '', ceRef: '', dividingDate: '', quotedDelay: '' } };
   };
 
   async function loadState() { S.state = await api('GET', '/api/state'); }
@@ -206,7 +206,8 @@
           </div>
           <p class="hint">The dividing date is when the instruction was given, or when the event was notified. The quotation programme should be the Accepted Programme current at that date, altered only for this event.</p>
         </div>` : '';
-    const box3 = type === 'ce' ? `<div class="upbox"><div class="uphead"><span class="n">3</span>Site records<span class="faint">optional · Supervisor's diaries up to the dividing date</span></div>${vRecordsBox()}</div>` : '';
+    const ceDocsBox = type === 'ce' ? `<div class="upbox"><div class="uphead"><span class="n">3</span>CE documents<span class="faint">instruction, notification, drawings, quotation, anything else</span></div>${vCeDocsBox()}</div>` : '';
+    const box3 = type === 'ce' ? `<div class="upbox"><div class="uphead"><span class="n">4</span>Site records<span class="faint">optional · Supervisor's diaries up to the dividing date</span></div>${vRecordsBox()}</div>` : '';
     const boxes = two
       ? `<div class="uploads two"><div class="upbox"><div class="uphead"><span class="n">1</span>${type === 'ce' ? 'Quotation programme' : 'Revised programme'}<span class="faint">to review</span></div>${reviewBox}</div>
           <div class="upbox"><div class="uphead"><span class="n">2</span>${type === 'ce' ? 'Accepted Programme' : 'Earlier programme'}<span class="faint">to compare against</span></div>${vCompareBox()}</div></div>`
@@ -231,6 +232,7 @@
         ${typeSel}
         ${ceBox}
         ${boxes}
+        ${ceDocsBox}
         ${box3}
         ${rest}
       </div>
@@ -239,7 +241,41 @@
   }
 
   const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
-  // Box 3 (clause 62.2): the Supervisor's site records up to the dividing date.
+  // Box 3 (clause 62.2): the compensation event's own documents.
+  const CE_KINDS = ['Instruction', 'Notification', 'Quotation', 'Drawing', 'Programme', 'Other'];
+  function vCeDocsBox() {
+    const docs = S.nr.ceDocs || [];
+    const rows = docs.map((d, i) => `<div class="file doc"><span class="ext">${esc(d.name.split('.').pop())}</span><span class="nm" title="${esc(d.name)}">${esc(d.name)}</span>
+      <select class="doctype t-${d.kind === 'Instruction' || d.kind === 'Notification' ? 'cd' : d.kind === 'Drawing' ? 'scope' : 'other'}" data-ce-kind="${i}" title="Change what this document is">${CE_KINDS.map(k => `<option${d.kind === k ? ' selected' : ''}>${k}</option>`).join('')}</select>
+      <span class="meta">${d.date ? fd(d.date) : d.pages.some(p => p.trim()) ? `${d.pages.length} pp` : 'no text'}</span><button class="icon" data-action="ce-del" data-i="${i}" title="Remove">✕</button></div>`).join('');
+    const drop = S.docBusy === 'CE' ? `<div class="drop slim busy"><span class="spinner sm"></span> ${esc(S.docMsg || 'Reading…')}</div>`
+      : `<div class="drop ${docs.length ? 'slim' : 'mid low'}" data-drop="cedocs">${docs.length ? '<b>Add more</b>' : '<b>Drop the CE documents</b>PDF or Word · the dividing date and CE reference are read from the instruction'}<input type="file" hidden multiple accept=".pdf,.docx,.docm,.txt"></div>`;
+    return `${rows ? `<div class="files">${rows}</div>` : ''}${drop}`;
+  }
+  // Read dropped CE documents, sort them, and fill in the dividing date and CE reference if still blank.
+  async function addCeDocs(files) {
+    S.docBusy = 'CE'; render();
+    for (const [i, f] of files.entries()) {
+      S.docMsg = `Reading ${files.length > 1 ? `${i + 1} of ${files.length}: ` : ''}${f.name}`; render();
+      try {
+        // Scanned drawings have no text; they are still listed.
+        let pages = [];
+        try { pages = await Docs.extract(f, () => {}); } catch { pages = []; }
+        S.nr.ceDocs.push({ name: f.name, size: f.size, pages, kind: null });
+      } catch (e) { toast(e.message); }
+    }
+    try {
+      const r = await api('POST', `/api/projects/${S.p.id}/ce-docs`, { docs: S.nr.ceDocs.map(d => ({ name: d.name, kind: d.userKind ? d.kind : null, pages: d.pages })) });
+      r.list.forEach((x, i) => { const d = S.nr.ceDocs[i]; if (d) { if (!d.userKind) d.kind = x.kind; d.date = x.date; d.ref = x.ref; } });
+      const set = [];
+      if (!S.nr.meta.dividingDate && r.suggestedDividingDate) { S.nr.meta.dividingDate = r.suggestedDividingDate; S.nr.updateId = null; set.push(`dividing date ${fd(r.suggestedDividingDate)}`); }
+      if (!S.nr.meta.ceRef && r.suggestedRef) { S.nr.meta.ceRef = r.suggestedRef; set.push(r.suggestedRef); }
+      if (set.length) toast(`From the ${r.instruction ? 'instruction' : 'notification'}: ${set.join(' and ')}. Check they are right.`);
+    } catch (e) { toast(e.message); }
+    S.docBusy = null; render();
+  }
+
+  // Box 4 (clause 62.2): the Supervisor's site records up to the dividing date.
   function vRecordsBox() {
     const nr = S.nr, recs = nr.records || [];
     const u = nr.updateId && (S.p.updates || []).find(x => x.id === nr.updateId);
@@ -449,6 +485,7 @@
       return;
     }
     if (el.id === 'typeSel') return setType(el.value);
+    if (el.dataset.ceKind) { const d = S.nr.ceDocs[+el.dataset.ceKind]; if (d) { d.kind = el.value; d.userKind = true; } return render(); }
     // The progress table on the dividing-date screen.
     if (S.upd?.scan && (el.dataset.updInc || el.dataset.updPick || el.dataset.updF)) {
       const rows = S.upd.scan.proposals;
@@ -526,6 +563,7 @@
       return render();
     }
     if (kind === 'docs') return addDocuments(files);
+    if (kind === 'cedocs') return addCeDocs(files);
     if (kind === 'records') {
       S.docBusy = 'Records'; render();
       try {
@@ -643,6 +681,7 @@
     },
     'dl-update': el => downloadUpdate(el.dataset.id),
     'open-update': () => { S.upd = { scan: null, asPlanned: true, result: null }; window.scrollTo(0, 0); updScan(); },
+    'ce-del': el => { S.nr.ceDocs.splice(+el.dataset.i, 1); render(); },
     'rec-del': el => { S.nr.records.splice(+el.dataset.i, 1); S.nr.updateId = null; render(); },
     'del-review-row': async el => {
       if (!confirm('Delete this review? This cannot be undone.')) return;
@@ -704,7 +743,7 @@
       const meta = { ...S.nr.meta, narrative: S.nr.meta.narrative || S.nr.narratives.length > 0 };
       if (meta.type !== 'ce') { delete meta.ceRef; delete meta.dividingDate; delete meta.quotedDelay; }
       else if (S.nr.updateId) meta.updateId = S.nr.updateId;
-      const body = { programmeFileId: S.nr.file.id, compareTo: c.kind === 'file' ? { kind: 'file', fileId: c.fileId } : c, meta, narrativeDocs: S.nr.narratives.map(n => ({ name: n.name, pages: n.pages })) };
+      const body = { programmeFileId: S.nr.file.id, compareTo: c.kind === 'file' ? { kind: 'file', fileId: c.fileId } : c, meta, narrativeDocs: S.nr.narratives.map(n => ({ name: n.name, pages: n.pages })), ceDocs: S.nr.meta.type === 'ce' ? (S.nr.ceDocs || []).map(d => ({ name: d.name, kind: d.kind, pages: d.pages })) : [] };
       const { jobId } = await api('POST', `/api/projects/${S.p.id}/reviews`, body);
       for (;;) {
         await new Promise(r => setTimeout(r, 600));

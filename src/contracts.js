@@ -37,6 +37,7 @@ const CE_ITEMS = [
   { id: '62.2-alterations', group: 'Quotation programme', text: 'Shows the alterations to the {accepted} caused by the compensation event (clause {quote})' },
   { id: '62.2-linked', group: 'Quotation programme', text: 'Shows the compensation event work as activities linked into the programme logic' },
   { id: '62.2-only', group: 'Quotation programme', text: 'Contains no changes that are not caused by the compensation event' },
+  { id: '62.2-docs', group: 'Quotation programme', text: 'Shows the work described in the instruction or notification' },
   { id: 'ce-completion', group: 'Time assessment', text: 'Shows the effect on planned Completion, which is how delay to the Completion Date is assessed (clause {delay})' },
   { id: 'ce-keydates', group: 'Time assessment', text: 'Shows the effect on the planned dates for meeting Key Dates (clause {delay})' },
   { id: 'ce-risk', group: 'Time assessment', text: 'Includes time risk allowances for matters with a significant chance of occurring (clause {risk})' }

@@ -3,6 +3,7 @@
 // clause 31.2 content indicators, critical path, and comparison with the Accepted Programme.
 const { daysBetween, round1, pct } = require('./util');
 const { prepare } = require('./documents');
+const { analyseCeDocs } = require('./cedocs');
 const U_join = a => (a.length <= 1 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]);
 
 const HIGH = 44; // working days, the usual high float / high duration threshold
@@ -341,6 +342,9 @@ function analyse(prog, projectIn, meta = {}, accepted = null, docsIn = []) {
       keyDateMoves: keyMoves, tra: ceActs.some(a => PATTERNS.tra.test(a.name)),
       hasBaseline: !!accepted
     };
+    // The CE documents (instruction, notification, drawings…): dates, and whether the work they describe is shown.
+    const ceDocs = (docsIn || []).filter(x => x.label === 'CE document' && x.pages?.length);
+    ce.docs = ceDocs.length ? analyseCeDocs(ceDocs, { ceActs, work, submittedDate: meta.submittedDate || null }) : null;
   }
 
   // 8. Findings from the automatic checks
@@ -465,6 +469,16 @@ function analyse(prog, projectIn, meta = {}, accepted = null, docsIn = []) {
       if (ce.actualsChangedCount) unrelated.push(`${n(ce.actualsChangedCount, 'activity has', 'activities have')} different actual dates`);
       if (unrelated.length) F('major', 'progress_and_change', 'Changes not caused by the compensation event', `Compared with the Accepted Programme, ${U_join(unrelated)}. A programme with a quotation should show only the alterations caused by the compensation event (clause ${cl.quote || '62.2'}).`, 'ce_unrelated_changes', (ce.otherDurations || []).map(x => work.find(a => a.code === x.code)).filter(Boolean),
         'Remove changes that are not caused by the compensation event, or explain why each is a consequence of it.');
+      const cd = ce.docs;
+      if (cd) {
+        const missing = cd.items.filter(x => x.shown === 'no');
+        if (missing.length) F('minor', 'progress_and_change', 'Work in the instruction not found in the programme', `No activities were found for: ${missing.map(x => `"${x.text}"`).join('; ')}. The matching is by wording, so check the programme by eye.`, null, [],
+          'Show the work described in the instruction as activities, named so they can be traced to it.');
+        if (cd.suggestedDividingDate && ce.dividingDate && cd.suggestedDividingDate !== ce.dividingDate) F('minor', 'dates', 'Dividing date differs from the CE documents', `The dividing date entered is ${ce.dividingDate}, but the ${cd.instruction ? 'instruction' : 'notification'} is dated ${cd.suggestedDividingDate}.`, null, [],
+          'Check the dividing date: the date of the instruction, or of the notification for an event notified by the Contractor.');
+        if (cd.quotationDays != null && cd.quotationDays > 21) F('minor', 'progress_and_change', 'Quotation submitted more than three weeks after the instruction', `The quotation was received ${cd.quotationDays} days after the instruction of ${cd.instruction.date}. Clause ${cl.reply || '62.3'} allows three weeks from being instructed to submit it, unless the time was extended (clause 62.5).`, null, [],
+          'Check whether the time for the quotation was extended; if not, the Project Manager may assess the event (clause 64.1).');
+      }
       if (ce.dataDateChanged) F('minor', 'progress_and_change', 'Data date differs from the Accepted Programme', `The data date is ${dd}; the Accepted Programme's is ${ce.acceptedDataDate}. Progress updates belong in a revised programme under clause 32, not in the quotation programme.`, null, [], 'Base the quotation programme on the Accepted Programme current at the dividing date.');
       if (ce.activities.length && !ce.tra) F('minor', 'float_and_risk', 'No time risk allowance for the compensation event', `No time risk allowance is identified for the compensation event work. The assessment should allow for matters with a significant chance of occurring (clause ${cl.risk || '63.8'}).`, null, [], 'Consider whether a time risk allowance is needed for the compensation event work and show it.');
     }

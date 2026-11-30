@@ -9,6 +9,7 @@ const { newProject } = require('../src/project');
 const { uid } = require('../src/util');
 const { prepare, classify, applyContractData } = require('../src/documents');
 const acc = require('../src/accepted');
+const { analyseCeDocs } = require('../src/cedocs');
 const { scanRecords, buildAtDividingDate, recordsEffect } = require('../src/progress');
 const { toMspXml } = require('../src/export/mspdi');
 
@@ -131,6 +132,8 @@ async function runReview(p, body) {
   try { earlier = await earlierProgramme(p, body, meta); if (earlier?.note) notes.push(earlier.note); } catch (e) { notes.push(`The earlier programme could not be read: ${e.message}`); }
   const compare = earlier?.compare || null;
   const narratives = (body.narrativeDocs || []).map(n => ({ label: 'Narrative', name: n.name, pages: n.pages || [] }));
+  // Compensation event documents (instruction, notification, drawings…) for a clause 62.2 review.
+  narratives.push(...(body.ceDocs || []).map(n => ({ label: 'CE document', name: n.name, kind: n.kind || null, pages: n.pages || [] })));
   const analysis = analyse(programme, p, { ...meta, sourceFormat: programme.source, compareLabel: compare?.label, clauses: fw.clauses.ce }, earlier?.programme || null, [...await loadDocs(p), ...narratives]);
   // Site records to the dividing date: how far progress moved planned Completion before the event, and the
   // event's effect measured from there.
@@ -231,6 +234,10 @@ async function request(method, url, body) {
     p.documents = (p.documents || []).filter(x => x.id !== c);
     await put('projects', p);
     return projectWithReviews(id);
+  }
+  if (b === 'ce-docs' && method === 'POST') {
+    const r = analyseCeDocs((body.docs || []).map(d => ({ name: d.name, kind: d.kind || null, pages: d.pages || [] })), {});
+    return r ? { list: r.list, suggestedDividingDate: r.suggestedDividingDate, suggestedRef: r.suggestedRef, instruction: r.instruction, notification: r.notification } : { list: [] };
   }
   if (b === 'contract-data' && method === 'GET') {
     const r = prepare(p, await loadDocs(p));

@@ -64,6 +64,10 @@
       '62.2-only': !ce.hasBaseline ? ['cannot_verify', 'No Accepted Programme was compared with.']
         : unrelatedN ? ['non_compliant', [ce.otherDurationCount && `${ce.otherDurationCount} other durations changed`, ce.removedCount && `${ce.removedCount} activities removed`, ce.otherLogicCount && `${ce.otherLogicCount} other logic changes`, ce.actualsChangedCount && `${ce.actualsChangedCount} actual dates changed`].filter(Boolean).join('; ') + '.']
         : ['shown', 'No other changes to durations, logic or actual dates were found.'],
+      '62.2-docs': !ce.docs ? ['cannot_verify', 'No CE documents were added to this review.']
+        : !ce.docs.items.length ? ['cannot_verify', 'No description of the work was found in the CE documents.']
+        : ce.docs.items.every(x => x.shown !== 'no') ? ['shown', ce.docs.items.map(x => `"${x.text}": ${x.activities[0] ? x.activities[0].code : ''}`).slice(0, 3).join('; ') + '.']
+        : ['concern', `Not found: ${ce.docs.items.filter(x => x.shown === 'no').map(x => `"${x.text}"`).join('; ')}.`],
       'ce-completion': ce.delay == null ? ['cannot_verify', 'Planned Completion could not be compared.']
         : [ce.quotedDelay != null && Math.abs(ce.quotedDelay - ce.delay) > 1 ? 'concern' : 'shown', `Planned Completion ${ce.delay === 0 ? 'does not move' : `moves ${Math.abs(ce.delay)} days ${ce.delay > 0 ? 'later' : 'earlier'}`} (${plain(c.plannedCompletionWas)} to ${plain(c.plannedCompletionNow)}).${ce.quotedDelay != null ? ` The quotation claims ${ce.quotedDelay} days.` : ''}`],
       'ce-keydates': ce.keyDateMoves?.length ? ['shown', ce.keyDateMoves.slice(0, 4).map(m => `${m.name}: ${m.moved > 0 ? '+' : ''}${m.moved} days`).join('; ') + '.']
@@ -243,6 +247,14 @@
         ${tile('At the dividing date', fd(pr.completionAtDividing), pr.progressEffect == null ? '' : pr.progressEffect === 0 ? 'no change' : `${Math.abs(pr.progressEffect)} days ${pr.progressEffect > 0 ? 'later' : 'earlier'}`, pr.progressEffect > 0 ? 'bad' : '')}
         ${tile('Event effect from there', pr.eventEffect == null ? '–' : `${pr.eventEffect > 0 ? '+' : ''}${pr.eventEffect} days`, 'to planned Completion', '')}
       </div><p class="small">${pr.fromRecords ?? 0} activities were updated from the site records${pr.asPlanned ? `, ${pr.asPlanned} taken as progressed to plan` : ''}. Under clause ${esc(cc.delay || '63.5')} the delay is still measured against the Accepted Programme current at the dividing date; this shows the effect on the programme as actually progressed.</p>`;
+    }
+    if (ce.docs) {
+      const D = ce.docs;
+      h += `<h3>CE documents</h3><table class="rt compact"><thead><tr><th>Document</th><th style="width:15%">Type</th><th style="width:13%">Dated</th><th style="width:10%">Ref</th><th style="width:8%">Pages</th></tr></thead><tbody>
+        ${D.list.map(x => `<tr><td>${esc(x.name)}</td><td>${esc(x.kind)}</td><td>${fd(x.date)}</td><td>${esc(x.ref || '')}</td><td>${x.pages}</td></tr>`).join('')}</tbody></table>`;
+      if (D.items.length) h += `<h3>Work described in the ${D.instruction ? 'instruction' : 'documents'}</h3><table class="rt compact"><thead><tr><th>Item</th><th style="width:12%"></th><th style="width:38%">Activities</th></tr></thead><tbody>
+        ${D.items.map(x => `<tr><td>${esc(x.text)}</td><td>${x.shown === 'event' ? '<span class="chip c-ok">Shown</span>' : x.shown === 'elsewhere' ? '<span class="chip c-warn">Existing only</span>' : '<span class="chip c-bad">Not found</span>'}</td><td class="small">${esc(x.activities.map(a => `${a.code} ${a.name}`).join('; '))}</td></tr>`).join('')}</tbody></table>
+        <p class="small">Matched by wording; "Existing only" means the work matches activities already in the Accepted Programme rather than new event activities.</p>`;
     }
     if (ce.activities.length) h += `<h3>Activities for the event</h3>${actTable(ce.activities.slice(0, 40), [['Start', x => fd(x.start)], ['Finish', x => fd(x.finish)], ['Float', x => x.tf ?? '–', 8]])}${more(Math.min(40, ce.activities.length), ce.activities.length)}`;
     if (ce.keyDateMoves?.length) h += `<h3>Key Dates and Sections</h3>${actTable(ce.keyDateMoves, [['Was', x => fd(x.was)], ['Now', x => fd(x.now)], ['Days', x => signed(x.moved), 9, x => (x.moved > 0 ? 'neg' : '')]])}`;

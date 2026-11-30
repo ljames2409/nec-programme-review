@@ -73,8 +73,17 @@ The recommendation is either that the programme supports the quotation, or that 
 ### Accepted Programmes over time
 Every Accepted Programme is kept with the date it was accepted. A revised programme is compared with the current one by default. A CE quotation is compared with the one current at the dividing date. Any other can be chosen in "Compare with".
 
+### CE documents (clause 62.2)
+Box 3 on a CE quotation review takes the event's own documents: the instruction, the notification, drawings, the quotation, emails. Each is sorted automatically (change the type if it's wrong). The dividing date and CE reference are filled in from the instruction or notification if you haven't entered them. The review then:
+- checks the programme shows the work the instruction describes (its subject line and the work items in it, matched by wording);
+- flags a dividing date that differs from the instruction's date;
+- flags a quotation received more than three weeks after the instruction (clause 62.3, unless extended under 62.5);
+- lists the documents in the report.
+
+Scanned drawings with no text are still listed.
+
 ### Programme at the dividing date (from the Supervisor's records)
-For a CE quotation, the review form has a third box, **Site records**:
+For a CE quotation, the review form has a fourth box, **Site records**:
 1. Drop the daily site diaries up to the dividing date (text PDFs or Word; scanned images can't be read), then click **Find the progress**. The programme in box 2 is the one updated.
 2. The tool matches each diary line to the activities of the Accepted Programme current at the dividing date. It uses the activity names, and the location (WBS) to tell apart activities with the same name.
 3. Check the list and tick what is right. Correct any dates or "% done". Where a line fits several activities, choose which.
