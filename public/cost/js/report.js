@@ -371,7 +371,7 @@
   }
 
   function ewRegister(ctx) {
-    const body = ctx.v.ews.slice().sort((a, b) => (U.refNum(a.ref) ?? 0) - (U.refNum(b.ref) ?? 0)).map(e => `<tr><td class="c b">${esc(refEW(ctx, e.ref))}</td><td class="c">${fmt.dShort(e.date)}</td><td class="c">${esc(e.raisedBy || '')}</td><td>${esc(e.description)}</td><td class="c ${e.status === 'Closed' ? 'st-impl' : 'st-budget'}">${esc(e.status)}</td><td class="narr">${esc(e.mitigation || '')}</td></tr>`).join('');
+    const body = ctx.v.ews.slice().sort((a, b) => (U.refNum(a.ref) ?? 0) - (U.refNum(b.ref) ?? 0)).map(e => `<tr><td class="c b">${esc(refEW(ctx, e.ref))}</td><td class="c">${fmt.dShort(e.date)}</td><td class="c">${esc(e.raisedBy || '')}</td><td>${esc(e.description)}</td>${(st => `<td class="c ${st === 'Closed' ? 'st-impl' : 'st-budget'}">${st}${st === 'Closed' && e.replyDate ? `<br><span class="small">${fmt.dShort(e.replyDate)}</span>` : ''}</td>`)(NEC.ewStatus(e, ctx.asAt))}<td class="narr">${esc(e.mitigation || '')}</td></tr>`).join('');
     return `<table class="reg"><thead><tr><th>EW Ref</th><th>Date notified</th><th>Raised by</th><th>Description</th><th>Status</th><th>Mitigation</th></tr></thead><tbody>${body}</tbody></table>`;
   }
 

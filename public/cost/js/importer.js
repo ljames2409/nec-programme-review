@@ -31,11 +31,13 @@
       keyField: 'ref',
       fields: [
         { k: 'ref', label: 'EW ref', req: true, re: REF_RE },
-        { k: 'date', label: 'Date notified', type: 'date', re: /date|raised|created|notified\s*on/i },
+        // A reply (or closed) date means the early warning has been dealt with. "Reply due" is a deadline, not a reply.
+        { k: 'replyDate', label: 'Reply / closed date', type: 'date', re: /repl(y|ied)|respon\w*\s*(date|on)|date\s*(of\s*)?(reply|response)|closed\s*(on|date)|date\s*closed|resolved\s*(on|date)/i, not: /due|required|requested|deadline|by\s*date|target/i },
+        { k: 'date', label: 'Date notified', type: 'date', re: /date|raised|created|notified\s*on/i, not: /repl(y|ied)|respon|closed|resolved|due|deadline|target/i },
         { k: 'raisedBy', label: 'Raised by', re: /notified\s*by|raised\s*by|originator|^from$|author|created\s*by/i },
         { k: 'status', label: 'Status', re: /status|stage|state|open/i },
         { k: 'description', label: 'Description / title', re: /title|description|subject|summary|^name$|risk/i },
-        { k: 'mitigation', label: 'Mitigation / actions', re: /mitigat|action|comment|notes?|response/i }
+        { k: 'mitigation', label: 'Mitigation / actions', re: /mitigat|action|comment|notes?|response/i, not: /date|due|\bon$/i }
       ]
     },
     valuations: {
@@ -249,10 +251,11 @@
   }
 
   function guessMap(type, headers, saved) {
-    if (saved && Object.values(saved).every(h => !h || headers.includes(h))) return { ...saved };
-    const map = {};
-    const used = new Set();
+    const fits = saved && Object.values(saved).every(h => !h || headers.includes(h));
+    const map = fits ? { ...saved } : {};
+    const used = new Set(Object.values(map).filter(Boolean));
     for (const f of TYPES[type].fields) {
+      if (f.k in map) continue;
       const h = headers.find(x => !used.has(x) && f.re.test(x) && !(f.not && f.not.test(x)));
       if (h) { map[f.k] = h; used.add(h); }
     }
@@ -284,6 +287,7 @@
         o.status = statusMap?.[o.status ?? ''] || NEC.guessCeStatus(o.status);
       }
       if (type === 'ews' && 'status' in o) o.status = NEC.guessEwStatus(o.status);
+      if (type === 'ews' && o.replyDate) o.status = 'Closed';
       if (type === 'ces' && o.timeImpact != null) o.timeImpact = String(o.timeImpact);
       out.push(o);
     }

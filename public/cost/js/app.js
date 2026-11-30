@@ -77,7 +77,7 @@
       for (const x of list) if (!x.id) x.id = U.uid();
     }
     for (const c of p.ces) if (!c.key) c.key = U.refKey(c.ref);
-    for (const e of p.ews) if (!e.key) e.key = U.refKey(e.ref);
+    for (const e of p.ews) { if (!e.key) e.key = U.refKey(e.ref); if (e.replyDate) e.status = 'Closed'; }
     return p;
   }
 
@@ -173,6 +173,7 @@
       setPath(row, el.dataset.field, readVal(el));
       if (el.dataset.field === 'ref' && (el.dataset.list === 'ces' || el.dataset.list === 'ews')) row.key = U.refKey(row.ref);
       if (el.dataset.list === 'ces' || el.dataset.list === 'ews') row.updatedAt = new Date().toISOString();
+      if (el.dataset.list === 'ews' && el.dataset.field === 'replyDate') row.status = row.replyDate ? 'Closed' : 'Open';
       if (el.dataset.list === 'valuations') S.p.valuations.sort((a, b) => (a.no || 0) - (b.no || 0));
     } else if (el.dataset.filter) {
       S[el.dataset.filter] = el.value;
@@ -198,6 +199,7 @@
     const scrolls = [...main.querySelectorAll('.tablewrap')].map(w => [w.scrollLeft, w.scrollTop]);
     S.folds = S.folds || {};
     main.querySelectorAll('details.fold').forEach(d => { S.folds[S.tab + ':' + d.querySelector('summary').textContent] = d.open; });
+    if (['cashflow', 'reports', 'dashboard'].includes(S.tab) && safe(() => NEC.syncActuals(S.p, U.today()))) touch();
     main.innerHTML = VIEWS[S.tab]();
     main.querySelectorAll('details.fold').forEach(d => { const k = S.tab + ':' + d.querySelector('summary').textContent; if (k in S.folds) d.open = S.folds[k]; });
     [...main.querySelectorAll('.tablewrap')].forEach((w, i) => { if (scrolls[i]) [w.scrollLeft, w.scrollTop] = scrolls[i]; });
@@ -441,7 +443,7 @@
       return `<tr data-search="${esc(`${e.ref} ${e.description} ${e.mitigation}`.toLowerCase())}">
         <td>${inp(b('ref'), e.ref, 'text', 'style="min-width:80px"')}</td><td>${inp(b('date'), e.date, 'date')}</td>
         <td>${inp(b('raisedBy'), e.raisedBy)}</td><td class="wide">${inp(b('description'), e.description)}</td>
-        <td>${sel(b('status'), e.status, ['Open', 'Closed'])}</td><td class="wide">${inp(b('mitigation'), e.mitigation)}</td>
+        <td>${inp(b('replyDate'), e.replyDate, 'date')}</td><td>${sel(b('status'), e.status, ['Open', 'Closed'])}</td><td class="wide">${inp(b('mitigation'), e.mitigation)}</td>
         <td><button class="icon" data-action="del-row" data-rlist="ews" data-id="${e.id}" title="Delete">✕</button></td></tr>`;
     }).join('');
     const open = p.ews.filter(e => e.status !== 'Closed').length;
@@ -449,7 +451,7 @@
       <div class="toolbar"><button class="btn primary" data-action="import" data-type="ews">Import register</button>
       <input type="search" placeholder="Search" data-filter="ewQ" value="${esc(S.ewQ)}"><span class="sp"></span>
       <button class="btn ghost" data-action="add-row" data-rlist="ews">＋ Add</button></div>
-      ${p.ews.length ? `<div class="tablewrap"><table class="data"><thead><tr><th>Ref</th><th>Notified</th><th>Raised by</th><th>Description</th><th>Status</th><th>Mitigation</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
+      ${p.ews.length ? `<div class="tablewrap"><table class="data"><thead><tr><th>Ref</th><th>Notified</th><th>Raised by</th><th>Description</th><th>Replied</th><th>Status</th><th>Mitigation</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
         : '<div class="panel empty"><p>No early warnings yet.</p><button class="btn primary" data-action="import" data-type="ews">Import the EW register</button></div>'}`;
   }
 
@@ -491,18 +493,19 @@
     }).join('');
     const lb = Report.cashflowLabels({ t });
     const diff = f - t.cashflowTotal;
-    return `<div class="pagehead"><h1>Cashflow</h1><span class="sub">Actuals come from Payments</span></div>
+    return `<div class="pagehead"><h1>Cashflow</h1><span class="sub">Actuals come from Payments and replace the forecast in those months</span></div>
       <div class="toolbar">
-        <button class="btn primary" data-action="import" data-type="cashflow">Import</button>
-        <button class="btn ghost" data-action="auto-forecast" title="Actuals to date, then the remaining total spread in the shape of the budget profile">Auto-forecast</button>
+        <button class="btn primary" data-action="s-curve" title="Budget and final account forecast as a typical construction S-curve, with actual payments to date in the forecast">S-curve</button>
+        <button class="btn ghost" data-action="import" data-type="cashflow">Import</button>
+        <button class="btn ghost" data-action="auto-forecast" title="Keep the forecast's shape and rebalance the months after the last payment to the forecast total">Rebalance</button>
         <span class="sp"></span>
         ${sel(B('cashflow.split'), p.cashflow.split, [['auto', 'Report: automatic layout'], ['single', 'Report: one table'], ['yearly', 'Report: split by year']])}
         <button class="btn ghost" data-action="fill-months" title="Add any missing months up to planned Completion">＋ Months</button>
       </div>
-      ${Math.abs(diff) > 1 && rows.length ? `<div class="note warn">The ${esc(lb.forecast.toLowerCase())} totals ${money(f)}, which is ${money(Math.abs(diff))} ${diff > 0 ? 'more' : 'less'} than the current forecast of ${money(t.cashflowTotal)}. Use "Auto-forecast" to rebalance it.</div>` : ''}
+      ${Math.abs(diff) > 1 && rows.length ? `<div class="note warn">The ${esc(lb.forecast.toLowerCase())} totals ${money(f)}, which is ${money(Math.abs(diff))} ${diff > 0 ? 'more' : 'less'} than the current forecast of ${money(t.cashflowTotal)}. Use "Rebalance" to bring it back in line.</div>` : ''}
       ${rows.length ? `<div class="cols"><div class="tablewrap"><table class="data"><thead><tr><th>No</th><th>Month</th><th class="num">${esc(lb.budget)} £</th><th class="num">Cumulative</th><th class="num">${esc(lb.forecast)} £</th><th class="num">Cumulative</th><th class="num">Actual £</th><th class="num">Cumulative</th><th></th></tr></thead><tbody>${body}</tbody></table></div>
         <div class="report chartbox" style="align-self:start">${Report.chart(chartRows, lb, { h: 420 })}</div></div>`
-        : '<div class="panel empty">No cashflow yet. Paste the tender cashflow (month and amount columns) or use "Add months to planned Completion".</div>'}`;
+        : '<div class="panel empty">No cashflow yet. Use "S-curve" for a typical construction spend profile from the Starting Date to Completion, or import the tender cashflow.</div>'}`;
   }
 
   function vCosts() {
@@ -670,10 +673,25 @@
       p.cashflow.rows.sort((a, b) => (a.month < b.month ? -1 : 1));
       touch(); render(); toast(`${added} month(s) added.`);
     },
+    's-curve': () => {
+      const p = S.p, asAt = U.today(), t = NEC.totals(p, asAt);
+      let rows;
+      try { rows = NEC.sCurveCashflow(p, asAt); } catch (e) { return toast(e.message); }
+      const paid = rows.length && NEC.cashflow(p, asAt).some(r => r.actual != null);
+      if (p.cashflow.rows.length && !confirm(`Replace the budget and forecast with S-curves?
+
+Budget: ${money(t.budget)} to Completion at tender.
+Forecast: ${paid ? 'actual payments to date, then the rest of ' : ''}${money(t.cashflowTotal)} to planned Completion.
+
+You can edit any month afterwards.`)) return;
+      const old = Object.fromEntries(p.cashflow.rows.map(r => [r.month, r]));
+      p.cashflow.rows = rows.map(r => ({ id: old[r.month]?.id || U.uid(), month: r.month, budget: r.budget, forecast: r.forecast }));
+      touch(); render(); toast('Cashflow set to an S-curve. Edit any month as needed.');
+    },
     'auto-forecast': () => {
       const p = S.p;
       const t = NEC.totals(p, U.today());
-      if (!confirm(`Replace the forecast column with actuals to date plus ${money(t.cashflowTotal)} spread over the remaining months in the shape of the budget?`)) return;
+      if (!confirm(`Rebalance the forecast: actuals to date, then the rest of ${money(t.cashflowTotal)} over the remaining months in the shape of the current forecast?`)) return;
       const rows = NEC.autoForecast(p, U.today());
       const old = Object.fromEntries(p.cashflow.rows.map(r => [r.month, r]));
       p.cashflow.rows = rows.map(r => ({ id: old[r.month]?.id || U.uid(), month: r.month, budget: r.budget, forecast: r.forecast }));

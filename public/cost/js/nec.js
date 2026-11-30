@@ -273,8 +273,110 @@
     });
   }
 
+  // A general construction S-curve: slow start, peak monthly spend about 40% of the way through, tailing off to
+  // Completion (a beta(2, 2.5) spend profile). The share of the total in each of n months.
+  function sCurveShares(n) {
+    if (n <= 0) return [];
+    const pdf = x => x * Math.pow(1 - x, 1.5);
+    const w = [];
+    for (let i = 0; i < n; i++) { let s = 0; for (let k = 0; k < 20; k++) s += pdf((i + (k + 0.5) / 20) / n); w.push(s); }
+    const total = w.reduce((a, b) => a + b, 0);
+    return w.map(x => x / total);
+  }
+  // Spread a total over months by shares, in pence, with any rounding left in the largest month.
+  function spread(total, months, shares) {
+    const out = {};
+    months.forEach((m, i) => { out[m] = Math.round(total * shares[i] * 100) / 100; });
+    const diff = Math.round((total - U.sum(months, m => out[m])) * 100) / 100;
+    if (diff && months.length) { const big = months.reduce((a, m) => (out[m] > out[a] ? m : a), months[0]); out[big] = Math.round((out[big] + diff) * 100) / 100; }
+    return out;
+  }
+  function cashflowDates(p, asAt) {
+    const gp = p.programme || {};
+    const firstVal = (p.valuations || []).map(v => v.assessmentDate).filter(Boolean).sort()[0];
+    const start = (gp.measureFrom === 'access' ? gp.accessDate || gp.startDate : gp.startDate || gp.accessDate) || firstVal;
+    const budgetEnd = gp.tenderCompletion || gp.completionDate || gp.plannedCompletion;
+    const forecastEnd = programme(p, asAt).end || budgetEnd;
+    return { start, budgetEnd, forecastEnd };
+  }
+  // Actual payments by month (from Payments), and the last month that has one.
+  function actualsByMonth(p, asAt) {
+    const act = {};
+    let last = null, cum = 0;
+    for (const r of cashflow(p, asAt)) if (r.actual != null) { act[r.month] = r.actual; last = r.month; cum = r.actualCum; }
+    return { act, last, cum };
+  }
+  // The forecast for the months after the last payment: the rest of the total on the tail of the S-curve.
+  function forecastTail(startM, endM, after, remaining) {
+    const months = U.monthRange(startM, endM < after ? after : endM);
+    const shares = sCurveShares(months.length);
+    const idx = months.findIndex(m => m > after);
+    let tailM = idx < 0 ? [] : months.slice(idx), tailS = idx < 0 ? [] : shares.slice(idx);
+    if (!tailM.length) { tailM = [U.addMonths(after, 1)]; tailS = [1]; }
+    const total = tailS.reduce((a, b) => a + b, 0) || 1;
+    return spread(remaining, tailM, tailS.map(s => s / total));
+  }
+
+  /**
+   * Budget and final account forecast as S-curves. Budget: the budget total from the start to Completion at tender.
+   * Forecast: actual payments to date, then the rest of the forecast total on an S-curve to planned Completion.
+   */
+  function sCurveCashflow(p, asAt) {
+    const t = totals(p, asAt), { start, budgetEnd, forecastEnd } = cashflowDates(p, asAt);
+    if (!start || !budgetEnd) throw new Error('Enter the Starting Date and the Completion Date (at tender) on the Setup tab first.');
+    const sm = start.slice(0, 7), bm = budgetEnd.slice(0, 7), fm = (forecastEnd || budgetEnd).slice(0, 7);
+    const bMonths = U.monthRange(sm, bm < sm ? sm : bm);
+    const budget = spread(t.budget, bMonths, sCurveShares(bMonths.length));
+    const { act, last, cum } = actualsByMonth(p, asAt);
+    let forecast;
+    if (last) forecast = { ...act, ...forecastTail(sm, fm, last, t.cashflowTotal - cum) };
+    else {
+      const fMonths = U.monthRange(sm, fm < sm ? sm : fm);
+      forecast = spread(t.cashflowTotal, fMonths, sCurveShares(fMonths.length));
+    }
+    const months = [...new Set([...Object.keys(budget), ...Object.keys(forecast)])].sort();
+    return U.monthRange(months[0], months[months.length - 1]).map(m => ({ month: m, budget: budget[m] || 0, forecast: forecast[m] ?? 0 }));
+  }
+
+  /**
+   * Keep the final account forecast in step with Payments: any month with an actual payment shows it, and when that
+   * changes anything the later months are rebalanced (keeping their shape) so the forecast still adds up to the
+   * forecast total. Returns true if the cashflow changed.
+   */
+  function syncActuals(p, asAt) {
+    const rows = p.cashflow?.rows || [];
+    if (!rows.length) return false;
+    const { act, last, cum } = actualsByMonth(p, asAt);
+    if (!last) return false;
+    let changed = false;
+    for (const m of Object.keys(act)) {
+      let r = rows.find(x => x.month === m);
+      if (!r) { r = { id: U.uid(), month: m, budget: 0, forecast: null }; rows.push(r); }
+      if (r.forecast == null || Math.abs(r.forecast - act[m]) > 0.005) { r.forecast = act[m]; changed = true; }
+    }
+    if (!changed) return false;
+    rows.sort((a, b) => (a.month < b.month ? -1 : 1));
+    const remaining = totals(p, asAt).cashflowTotal - cum;
+    const tail = rows.filter(r => r.month > last);
+    const cur = U.sum(tail, r => r.forecast || 0);
+    if (tail.length && cur > 0) {
+      const scaled = spread(remaining, tail.map(r => r.month), tail.map(r => (r.forecast || 0) / cur));
+      for (const r of tail) r.forecast = scaled[r.month];
+    } else {
+      const { start, forecastEnd } = cashflowDates(p, asAt);
+      const f = forecastTail((start || rows[0].month).slice(0, 7), (forecastEnd || last).slice(0, 7), last, remaining);
+      for (const [m, v] of Object.entries(f)) {
+        let r = rows.find(x => x.month === m);
+        if (!r) { r = { id: U.uid(), month: m, budget: 0, forecast: null }; rows.push(r); }
+        r.forecast = v;
+      }
+      rows.sort((a, b) => (a.month < b.month ? -1 : 1));
+    }
+    return true;
+  }
+
   // Forecast = actuals to date, then the remaining total spread over the remaining months
-  // in the shape of the budget profile (straight-line where there is no budget left).
+  // in the shape of the current forecast (or the budget, or an S-curve where both are empty).
   function autoForecast(p, asAt) {
     const t = totals(p, asAt);
     const rows = cashflow(p, asAt);
@@ -289,9 +391,12 @@
     let future = months.slice(lastActualIdx + 1);
     if (endMonth) future = future.filter(m => m <= endMonth);
     const remaining = t.cashflowTotal - done;
-    const weights = future.map(m => Math.max(0, byM[m]?.budget || 0));
-    const wSum = weights.reduce((a, b) => a + b, 0);
+    // Keep the shape of the current forecast; else the budget; else the tail of an S-curve.
     const old = Object.fromEntries((p.cashflow?.rows || []).map(r => [r.month, r]));
+    let weights = future.map(m => Math.max(0, old[m]?.forecast || 0));
+    if (!U.sum(weights, x => x)) weights = future.map(m => Math.max(0, byM[m]?.budget || 0));
+    if (!U.sum(weights, x => x)) { const sh = sCurveShares(months.length); weights = future.map(m => sh[months.indexOf(m)] || 0); }
+    const wSum = weights.reduce((a, b) => a + b, 0);
     return months.map((m, i) => {
       let f;
       if (i <= lastActualIdx) f = byM[m]?.actual ?? 0;
@@ -357,6 +462,12 @@
     return { rows, total: t.prices - pt.prices };
   }
 
+  // An early warning's status at a date: closed once it has a reply (or closed) date on or before it.
+  function ewStatus(e, asAt) {
+    if (e.replyDate) return !asAt || e.replyDate <= asAt ? 'Closed' : 'Open';
+    return e.status === 'Closed' ? 'Closed' : 'Open';
+  }
+
   function stats(p, asAt, prevSum, prevDate) {
     const v = view(p, asAt);
     const inPeriod = d => d && (!prevDate || d > prevDate) && d <= asAt;
@@ -364,8 +475,8 @@
     return {
       ewTotal: v.ews.length,
       ewPeriod: v.ews.filter(e => inPeriod(e.date)).length,
-      ewOpen: v.ews.filter(e => e.status !== 'Closed').length,
-      ewClosed: v.ews.filter(e => e.status === 'Closed').length,
+      ewOpen: v.ews.filter(e => ewStatus(e, asAt) === 'Open').length,
+      ewClosed: v.ews.filter(e => ewStatus(e, asAt) === 'Closed').length,
       ceTotal: v.ces.length,
       cePeriod: v.ces.filter(c => inPeriod(c.dateNotified)).length,
       ceImpl: impl.length,
@@ -468,7 +579,7 @@
   g.NEC = {
     OPTIONS, FAMILY_NOTES, CE_STATUSES, AC_STATUSES, DEAD, DEFAULT_SECTIONS, DEFAULT_TEXT,
     newProject, guessCeStatus, guessEwStatus, ceForecast, ceCostStatus, ceSavingPct, netOf,
-    view, shareCalc, totals, programme, payment, cashflow, autoForecast, summary, prevReport,
+    view, shareCalc, totals, programme, payment, cashflow, autoForecast, ewStatus, sCurveCashflow, sCurveShares, syncActuals, summary, prevReport,
     movement, stats, reportContext, autoText
   };
 })(typeof window !== 'undefined' ? window : globalThis);
