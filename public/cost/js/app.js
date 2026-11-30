@@ -461,9 +461,9 @@
         <td><button class="icon" data-action="del-row" data-rlist="valuations" data-id="${v.id}" title="Delete">✕</button></td></tr>`;
     }).join('');
     return `<div class="pagehead"><h1>Payments</h1><span class="sub">${pay.next ? `Next assessment ${fmt.dMed(pay.next)}` : 'Cumulative figures per assessment'}</span></div>
-      <div class="toolbar"><button class="btn primary" data-action="import" data-type="valuations">Import</button><span class="sp"></span><button class="btn ghost" data-action="add-row" data-rlist="valuations">＋ Add valuation</button></div>
+      <div class="toolbar"><button class="btn primary" data-action="upload-certs" title="Read the payment certificates (PDF) and add or update the valuations">Upload certificates (PDF)…</button><button class="btn ghost" data-action="import" data-type="valuations">Import</button><span class="sp"></span><button class="btn ghost" data-action="add-row" data-rlist="valuations">＋ Add valuation</button></div>
       ${p.valuations.length ? `<div class="tablewrap"><table class="data"><thead><tr><th>No</th><th>Assessed</th><th>Certified</th><th class="num">${label.replace(' £', '')}</th><th class="num">Retention</th><th class="num">Net to date</th><th class="num">This period</th><th>Notes</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
-        : '<div class="panel empty"><p>No valuations yet.</p><button class="btn primary" data-action="add-row" data-rlist="valuations">Add the first valuation</button></div>'}`;
+        : '<div class="panel empty"><p>No valuations yet.</p><button class="btn primary" data-action="upload-certs">Upload the payment certificates (PDF)</button></div>'}`;
   }
 
   function vCashflow() {
@@ -699,6 +699,7 @@ You can edit any month afterwards.`)) return;
     'goto-report': el => { S.reportId = el.dataset.id; S.tab = 'reports'; render(); },
     'opening-report': () => openingModal(),
     'upload-reports': () => uploadReportsModal(),
+    'upload-certs': () => uploadCertsModal(),
     'issue-report': () => {
       const r = curReport();
       if (!confirm(`Issue Cost Report No ${r.no} dated ${fmt.dMed(r.date)}?\n\nThis freezes its figures. The next report will show movement from this one.`)) return;
@@ -844,6 +845,81 @@ You can edit any month afterwards.`)) return;
     toast(`${ok.length} previous report${ok.length === 1 ? '' : 's'} added. The next report will be No ${(last?.no || 0) + 1}.`);
   }
 
+  // ---- payment certificates (PDF) ----
+  function uploadCertsModal() {
+    S.certs = { results: [], busy: null };
+    drawCerts();
+  }
+  // Does a certificate's title look like this project? (Shares a meaningful word with the project's name.)
+  function sameProject(title) {
+    if (!title) return true;
+    const words = s => new Set(String(s).toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 2 && !/^(the|and|road|scheme|works|project|phase|stage|contract|improvements?)$/.test(w)));
+    const a = words(title), b = words([S.p.name, S.p.reportTitle, S.p.ref].join(' '));
+    return !a.size || !b.size || [...a].some(w => b.has(w));
+  }
+  function drawCerts() {
+    const C = S.certs, m2 = v => (v == null ? '<span class="muted">–</span>' : fmt.money(v, { dp: 2, pound: true, minus: true }));
+    let body;
+    if (C.busy) body = `<div class="paste-zone"><b>${esc(C.busy)}</b></div>`;
+    else if (!C.results.length) {
+      body = `<p class="muted">Drop the payment certificates (PDF), as many as you like, in any order. Each one's number, assessment date, value of work done to date, retention and the total certified are read and added to Payments (a certificate already there is updated). The cashflow's actual payments and the report follow.</p>
+        <div class="paste-zone" id="certZone" tabindex="0"><b>Drop the payment certificates here</b><br><span>.pdf · or <label class="link">browse<input type="file" id="certFile" accept=".pdf" multiple hidden></label></span></div>`;
+    } else {
+      const have = new Map(S.p.valuations.map(v => [v.no, v]));
+      const rows = C.results.map(r => r.error
+        ? `<tr><td colspan="8" class="neg">${esc(r.name)}: ${esc(r.error)}</td></tr>`
+        : `<tr><td><b>${r.no ?? '?'}</b>${have.has(r.no) ? '<div class="muted" style="font-size:11.5px">updates</div>' : ''}</td><td>${esc(fmt.dMed ? fmt.dMed(r.assessmentDate) : r.assessmentDate || '–')}</td><td>${esc(r.certifiedDate ? fmt.dMed(r.certifiedDate) : '–')}</td>
+            <td class="num">${m2(r.gross)}</td><td class="num">${m2(r.retention)}</td><td class="num"><b>${m2(r.net)}</b></td><td class="num">${m2(r.thisCert)}</td>
+            <td>${r.warnings.length ? r.warnings.map(w => `<div class="neg" style="font-size:12px">${esc(w)}</div>`).join('') : '<span class="pos">✓ adds up</span>'}</td></tr>`).join('');
+      body = `<div class="tablewrap" style="max-height:52vh"><table class="data"><thead><tr><th>Cert</th><th>Assessed</th><th>Certified</th><th class="num">Work done to date</th><th class="num">Retention</th><th class="num">Certified to date</th><th class="num">This certificate</th><th>Check</th></tr></thead><tbody>${rows}</tbody></table></div>
+        <p class="muted" style="font-size:12.5px">Figures are before VAT. "Certified to date" is what the cashflow's actual payments use.</p>`;
+    }
+    const ok = C.results.filter(r => !r.error && r.no != null);
+    const can = ok.length && !C.busy;
+    openModal(`<h2>Upload payment certificates</h2>${body}
+      <div class="actions">${C.results.length ? '<button class="btn ghost" data-action="certs-reset">Choose different files</button>' : ''}<span class="sp"></span><button class="btn" data-action="close-modal">Cancel</button>${can ? `<button class="btn primary" data-action="certs-apply">Add ${ok.length} certificate${ok.length === 1 ? '' : 's'}</button>` : ''}</div>`);
+    const zone = document.getElementById('certZone'), file = document.getElementById('certFile');
+    if (zone) {
+      zone.addEventListener('dragover', e => { e.preventDefault(); zone.classList.add('over'); });
+      zone.addEventListener('dragleave', () => zone.classList.remove('over'));
+      zone.addEventListener('drop', e => { e.preventDefault(); readCerts([...e.dataTransfer.files]); });
+    }
+    if (file) file.addEventListener('change', () => readCerts([...file.files]));
+  }
+  async function readCerts(files) {
+    const C = S.certs;
+    const pdfs = files.filter(f => /\.pdf$/i.test(f.name));
+    if (!pdfs.length) return toast('Drop the payment certificates as PDF files.');
+    C.results = [];
+    for (const [i, f] of pdfs.entries()) {
+      C.busy = `Reading ${i + 1} of ${pdfs.length}: ${f.name}`; drawCerts();
+      try {
+        const r = await Certs.read(f, msg => { C.busy = `${f.name}: ${msg}`; drawCerts(); });
+        if (!sameProject(r.title)) r.warnings.unshift(`Is this for another project? It says "${r.title}".`);
+        C.results.push(r);
+      } catch (e) { C.results.push({ name: f.name, error: e.message }); }
+    }
+    C.results.sort((a, b) => (a.no ?? 1e9) - (b.no ?? 1e9));
+    Certs.crossCheck(C.results.filter(r => !r.error), S.p.valuations);
+    C.busy = null; drawCerts();
+  }
+  function applyCerts() {
+    const ok = S.certs.results.filter(r => !r.error && r.no != null);
+    let added = 0, updated = 0;
+    for (const r of ok) {
+      const fields = { assessmentDate: r.assessmentDate, certifiedDate: r.certifiedDate, gross: r.gross, retention: r.retention ?? 0, net: r.net };
+      for (const k of Object.keys(fields)) if (fields[k] == null) delete fields[k];
+      const cur = S.p.valuations.find(v => v.no === r.no);
+      if (cur) { Object.assign(cur, fields); if (!cur.notes) cur.notes = r.name; updated++; }
+      else { S.p.valuations.push({ id: U.uid(), no: r.no, assessmentDate: null, certifiedDate: null, gross: null, retention: 0, net: null, ...fields, notes: r.name }); added++; }
+    }
+    S.p.valuations.sort((a, b) => (a.no || 0) - (b.no || 0));
+    // The cashflow's actual payments follow the valuations.
+    safe(() => NEC.syncActuals(S.p, U.today()));
+    closeModal(); touch(); render();
+    toast(`${added ? `${added} added` : ''}${added && updated ? ', ' : ''}${updated ? `${updated} updated` : ''}. The cashflow and report now use these payments.`);
+  }
+
   function conflictModal() {
     openModal(`<h2>Project changed elsewhere</h2>
       <p>Someone else (or another browser tab) saved this project since you opened it, for example via the shared SharePoint folder. Your latest changes have not been saved.</p>
@@ -869,6 +945,8 @@ You can edit any month afterwards.`)) return;
         closeModal(); await loadList(); await openProject(r.id);
       } catch (e) { toast(e.message); }
     },
+    'certs-apply': () => applyCerts(),
+    'certs-reset': () => { S.certs.results = []; drawCerts(); },
     'hist-apply': () => applyHistory(),
     'hist-reset': () => { S.hist.results = []; drawHistory(); },
     'do-opening': () => {

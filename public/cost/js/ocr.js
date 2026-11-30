@@ -151,5 +151,12 @@
     return [rows[0], ...body].map(r => r.join('\t')).join('\n');
   }
 
-  g.Ocr = { read, toTable };
+  // The text of a whole page (a scanned certificate), line by line.
+  async function text(canvas) {
+    const w = await worker();
+    await w.setParameters({ tessedit_pageseg_mode: '4' });
+    try { return (await w.recognize(canvas)).data.text || ''; } finally { await w.setParameters({ tessedit_pageseg_mode: '6' }); }
+  }
+
+  g.Ocr = { read, toTable, text };
 })(window);
