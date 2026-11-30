@@ -245,3 +245,17 @@ body.embed .chrome { background: var(--bg); }
 [data-theme] .paste-zone:focus, [data-theme] .paste-zone.over { background: var(--brand-soft); }
 [data-theme="light"] .report.chartbox svg .grid { stroke: #e3e8ed; }
 [data-theme="light"] .report.chartbox svg .c-forecast { stroke: #18202b; }
+
+/* Sections as a list down the left (a row along the top on narrow screens). */
+.shell.has-nav { display: grid; grid-template-columns: 200px minmax(0, 1fr); }
+.shell.has-nav .tabs { flex-direction: column; gap: 2px; padding: 18px 10px; border-bottom: 0; border-right: 1px solid var(--line-2);
+  position: sticky; top: var(--chrome-h, 40px); align-self: start; height: calc(100vh - var(--chrome-h, 40px)); box-sizing: border-box; overflow-y: auto; }
+.shell.has-nav .tabs button { text-align: left; padding: 8px 12px; border-radius: 8px; border-bottom: 0; }
+.shell.has-nav .tabs button:hover { background: var(--raise); }
+.shell.has-nav .tabs button.on { background: var(--brand-soft); color: var(--ink); font-weight: 600; }
+.shell.has-nav .tabs .end { margin: auto 0 0; }
+@media (max-width: 800px) {
+  .shell.has-nav { display: block; }
+  .shell.has-nav .tabs { flex-direction: row; position: static; height: auto; padding: 0 12px; border-right: 0; border-bottom: 1px solid var(--line-2); overflow-x: auto; }
+  .shell.has-nav .tabs .end { margin: 0 0 0 auto; }
+}

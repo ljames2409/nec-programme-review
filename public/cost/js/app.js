@@ -221,6 +221,9 @@
     document.getElementById('tabs').innerHTML = S.p
       ? TABS.map(([k, l]) => `<button type="button" data-action="tab" data-tab="${k}" class="${S.tab === k ? 'on' : ''}${k === 'setup' ? ' end' : ''}">${l}</button>`).join('')
       : '';
+    // Sections are a list down the left once a project is open; keep it below the sticky top bar.
+    document.getElementById('shell').classList.toggle('has-nav', !!S.p);
+    document.documentElement.style.setProperty('--chrome-h', document.querySelector('.chrome').offsetHeight + 'px');
   }
 
   function filterRows(key) {
