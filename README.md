@@ -106,6 +106,8 @@ Each month, update the registers with **Import register** on the Compensation ev
 - drop the Excel/CSV export from CEMAR or Contract Bee, or copy the cells and press Ctrl+V; or
 - **screenshots**: take a screenshot of the register (Win+Shift+S) and press Ctrl+V, or drop one or more screenshots of a long register. The text is read in your browser (Tesseract, included with the app, nothing is uploaded), the table rebuilt, and each figure read a second time on its own. Columns are matched as for Excel; check the references and figures against the screen before importing. Sharp, full-size screenshots read far better than small or compressed ones.
 
+**Previous reports issued from Excel:** on the Reports tab, click **Upload previous reports…** and drop the workbooks (.xlsx) of the reports already issued, all at once. Each is read back into its position (CE register, valuations, cashflow, contract details and dates), checked against the anticipated total it states, and recorded as issued; the project is set to the latest one, so the next report carries on with the right movement. Where an issued report used its own "Current Forecast" figure that differs from the register, the issued figure is kept and the CEs are listed. The workbooks hold early warning counts but not the register, so import the EW register separately.
+
 The standalone cost report app in the Dashboard folder still works on its own; projects there are not linked to this app.
 
 ## Building from source

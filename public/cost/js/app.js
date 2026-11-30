@@ -553,6 +553,7 @@
     const listHtml = reps.map(x => `<button type="button" class="rep-item ${r && x.id === r.id ? 'on' : ''}" data-action="goto-report" data-id="${x.id}">
       <b>Cost Report No ${esc(x.no)}</b><span class="muted">${fmt.dMed(x.date)}</span> <span class="pill ${x.status === 'issued' ? 'issued' : 'draft'}">${x.status === 'issued' ? 'Issued' : 'Draft'}</span></button>`).join('');
     const left = `<div class="rep-list"><button class="btn primary" data-action="new-report">New report</button>${listHtml}
+      <button class="btn small" data-action="upload-reports" title="Read the Excel workbooks of reports already issued, so this tool carries on from them">Upload previous reports…</button>
       <button class="btn small" data-action="opening-report" title="For projects already running: record the last report you issued from Excel so the next one shows the movement">Record a previous report…</button></div>`;
     if (!r) {
       return `<div class="pagehead"><h1>Reports</h1></div><div class="rep-layout">${left}<div class="panel">
@@ -688,6 +689,7 @@
     },
     'goto-report': el => { S.reportId = el.dataset.id; S.tab = 'reports'; render(); },
     'opening-report': () => openingModal(),
+    'upload-reports': () => uploadReportsModal(),
     'issue-report': () => {
       const r = curReport();
       if (!confirm(`Issue Cost Report No ${r.no} dated ${fmt.dMed(r.date)}?\n\nThis freezes its figures. The next report will show movement from this one.`)) return;
@@ -764,6 +766,75 @@
       <div class="grid2">${field('Report number', `<input id="or-no" type="number" value="${no}" autofocus>`)}${field('Report date', `<input id="or-date" type="date" value="${U.today()}">`)}</div>
       <div class="actions"><button class="btn" data-action="close-modal">Cancel</button><button class="btn primary" data-action="do-opening">Record as issued</button></div>`, true);
   }
+  // ---- previous reports issued from the Excel template ----
+  function uploadReportsModal() {
+    S.hist = { results: [], busy: null };
+    drawHistory();
+  }
+  function drawHistory() {
+    const H = S.hist, money = v => (v == null ? '–' : '£' + Math.round(v).toLocaleString('en-GB'));
+    let body;
+    if (H.busy) body = `<div class="paste-zone"><b>${esc(H.busy)}</b></div>`;
+    else if (!H.results.length) {
+      body = `<p class="muted">Drop the Excel workbooks of the reports already issued (one per report, any order). Each is read back into the position at that report (CE register, valuations, cashflow, contract details and dates) and recorded as issued, so the next report here carries on from the last one.</p>
+        <div class="paste-zone" id="histZone" tabindex="0"><b>Drop the report workbooks here</b><br><span>.xlsx · or <label class="link">browse<input type="file" id="histFile" accept=".xlsx,.xlsm" multiple hidden></label></span></div>`;
+    } else {
+      const rows = H.results.map(r => r.error
+        ? `<tr><td colspan="5" style="color:var(--bad)">${esc(r.name)}: ${esc(r.error)}</td></tr>`
+        : `<tr><td><b>No ${r.no}</b></td><td>${esc(r.date.split('-').reverse().join('/'))}</td><td>${r.data.ces.length}</td><td>${money(r.summary.totals.prices)}</td>
+            <td>${r.stated.prices == null ? '<span class="muted">–</span>' : Math.abs(r.summary.totals.prices - r.stated.prices) < 1 ? '<span style="color:var(--good)">✓ matches the report</span>' : `<span style="color:var(--bad)">report says ${money(r.stated.prices)}</span>`}
+            ${r.slips.length ? `<div class="muted" style="font-size:12px">Issued with the report's own forecast for ${r.slips.map(x => esc(x.ref)).join(', ')} (${money(r.slips.reduce((a, x) => a + x.issued - x.register, 0))} different from the register)</div>` : ''}</td></tr>`).join('');
+      const ok = H.results.filter(r => !r.error);
+      const clash = ok.filter(r => S.p.reports.some(x => x.no === r.no && !x.imported));
+      body = `<div class="tablewrap"><table class="data"><thead><tr><th>Report</th><th>Date</th><th>CEs</th><th>Anticipated total</th><th>Check</th></tr></thead><tbody>${rows}</tbody></table></div>
+        ${clash.length ? `<div class="note warn">Reports ${clash.map(r => r.no).join(', ')} already exist here and will be replaced.</div>` : ''}
+        <p class="muted" style="font-size:12.5px">The project is then set to the position at the latest report (No ${Math.max(...ok.map(r => r.no))}). The workbooks hold early warning counts but not the register, so import the EW register from CEMAR for the current position.</p>`;
+    }
+    const can = H.results.some(r => !r.error) && !H.busy;
+    openModal(`<h2>Upload previous reports</h2>${body}
+      <div class="actions">${H.results.length ? '<button class="btn ghost" data-action="hist-reset">Choose different files</button>' : ''}<span class="sp"></span><button class="btn" data-action="close-modal">Cancel</button>${can ? '<button class="btn primary" data-action="hist-apply">Add these reports</button>' : ''}</div>`);
+    const zone = document.getElementById('histZone'), file = document.getElementById('histFile');
+    if (zone) {
+      zone.addEventListener('dragover', e => { e.preventDefault(); zone.classList.add('over'); });
+      zone.addEventListener('dragleave', () => zone.classList.remove('over'));
+      zone.addEventListener('drop', e => { e.preventDefault(); readHistory([...e.dataTransfer.files]); });
+    }
+    if (file) file.addEventListener('change', () => readHistory([...file.files]));
+  }
+  async function readHistory(files) {
+    const H = S.hist;
+    const xl = files.filter(f => /\.xls[xm]$/i.test(f.name));
+    if (!xl.length) return toast(files.some(f => /\.pdf$/i.test(f.name)) ? 'Use the Excel workbook saved with each report: the PDF doesn\'t hold the CE register in a form that can be read back.' : 'Drop the .xlsx workbooks of the reports.');
+    H.results = [];
+    for (const [i, f] of xl.entries()) {
+      H.busy = `Reading ${i + 1} of ${xl.length}: ${f.name}`; drawHistory();
+      try { H.results.push(await History.readWorkbook(await f.arrayBuffer(), f.name, S.p)); } catch (e) { H.results.push({ name: f.name, error: e.message }); }
+    }
+    H.results.sort((a, b) => (a.no || 0) - (b.no || 0));
+    H.busy = null; drawHistory();
+  }
+  function applyHistory() {
+    const ok = S.hist.results.filter(r => !r.error).sort((a, b) => a.no - b.no);
+    for (const r of ok) {
+      S.p.reports = S.p.reports.filter(x => x.no !== r.no);
+      const data = U.clone(r.data);
+      delete data.reports; delete data.importMaps; delete data.statusMaps; delete data._rev;
+      S.p.reports.push({ id: U.uid(), no: r.no, date: r.date, status: 'issued', sections: U.clone(S.p.reportDefaults.sections), text: {}, notes: {}, opening: true, imported: true,
+        snapshot: { data, summary: r.summary }, issuedAt: new Date().toISOString() });
+    }
+    // The project now stands at the latest report.
+    const last = ok[ok.length - 1];
+    if (last) {
+      for (const k of ['ces', 'valuations', 'option', 'client', 'clientContact', 'pm', 'contractor']) S.p[k] = U.clone(last.data[k]);
+      S.p.cashflow.rows = U.clone(last.data.cashflow.rows);
+      S.p.contract = U.clone(last.data.contract);
+      S.p.programme = U.clone(last.data.programme);
+    }
+    S.p.reports.sort((a, b) => a.no - b.no);
+    closeModal(); S.reportId = null; touch(); render();
+    toast(`${ok.length} previous report${ok.length === 1 ? '' : 's'} added. The next report will be No ${(last?.no || 0) + 1}.`);
+  }
+
   function conflictModal() {
     openModal(`<h2>Project changed elsewhere</h2>
       <p>Someone else (or another browser tab) saved this project since you opened it, for example via the shared SharePoint folder. Your latest changes have not been saved.</p>
@@ -789,6 +860,8 @@
         closeModal(); await loadList(); await openProject(r.id);
       } catch (e) { toast(e.message); }
     },
+    'hist-apply': () => applyHistory(),
+    'hist-reset': () => { S.hist.results = []; drawHistory(); },
     'do-opening': () => {
       const no = parseInt(document.getElementById('or-no').value, 10);
       const date = document.getElementById('or-date').value;
