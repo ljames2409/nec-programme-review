@@ -28,7 +28,6 @@
     ceQuotePosition: true,
     overviewEw: true,
     movement: true,
-    ceTable: true,
     anticipatedChange: true,
     cashflow: true,
     costProfile: true,

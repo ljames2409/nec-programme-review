@@ -242,24 +242,6 @@
       <tfoot><tr><td></td><td class="r"><b>Total Changes in the Period (£)</b></td>${mcell(m.total, ctx, 'b')}<td></td></tr></tfoot></table>`;
   }
 
-  function ceTable(ctx) {
-    const { v, t } = ctx;
-    const live = v.ces.filter(c => !NEC.DEAD.has(c.status));
-    const body = live.map(c => {
-      const f = NEC.ceForecast(c);
-      const varr = c.quotation == null ? null : f - c.quotation;
-      return `<tr><td>${esc(refCE(ctx, c.ref))}</td><td>${esc(c.description)}</td>${mcell(c.quotation, ctx)}${mcell(f, ctx)}${mcell(varr, ctx)}<td class="c">${NEC.ceCostStatus(c)}</td></tr>`;
-    }).join('');
-    return `<table class="grid" ${pg(ctx)}><colgroup><col style="width:9%"><col style="width:39%"><col style="width:13%"><col style="width:13%"><col style="width:13%"><col style="width:13%"></colgroup>
-      <thead><tr><th>Ref</th><th>Description</th><th class="num">Contractor's Quotation<br>(£)</th><th class="num">Current Cost Forecast<br>(£)</th><th class="num">Variance<br>(£)</th><th class="c">CE Quotation Status</th></tr></thead>
-      <tbody>${body || '<tr><td></td><td class="muted">No compensation events.</td><td></td><td></td><td></td><td></td></tr>'}</tbody>
-      <tfoot>
-        <tr><td colspan="2" class="r">Total Implemented</td><td></td>${mcell(t.ceImplemented, ctx)}<td></td><td></td></tr>
-        <tr><td colspan="2" class="r">Total Budget</td><td></td>${mcell(t.ceBudget, ctx)}<td></td><td></td></tr>
-        <tr class="tot"><td colspan="2" class="r"><b>To Cost Report Summary (£)</b></td>${mcell(t.ceQuoteAll, ctx)}${mcell(t.ce, ctx)}${mcell(t.ce - t.ceQuoteAll, ctx)}<td></td></tr>
-      </tfoot></table>`;
-  }
-
   function acTable(ctx) {
     const { v, t } = ctx;
     const body = v.ac.map(a => `<tr><td>${esc(a.ref)}</td><td>${esc(a.description)}</td>${mcell(a.quotation, ctx)}${mcell(a.status === 'Rejected' ? null : a.forecast, ctx)}${mcell(a.quotation == null || a.status === 'Rejected' ? null : (a.forecast || 0) - a.quotation, ctx)}<td class="c">${esc(a.status || 'To agree')}</td></tr>`).join('');
@@ -392,7 +374,6 @@
     add('Executive Summary', execSummary(ctx, T));
     add('Project Overview', overview(ctx, T));
     if (S.movement) add('Movement In Cost Since Last Report', movementSection(ctx));
-    if (S.ceTable) add('Compensation Events', ceTable(ctx));
     if (S.anticipatedChange) add('Anticipated Change', acTable(ctx));
     if (fam === 'cost' || fam === 'management') add(fam === 'management' ? 'Subcontract Packages and Defined Cost' : 'Defined Cost Forecast', costLinesTable(ctx));
     if (S.cashflow) for (const pg of cashflowPages(ctx)) add(pg.title, pg.body);

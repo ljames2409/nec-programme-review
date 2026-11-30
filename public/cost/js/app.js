@@ -253,7 +253,6 @@
     const pt = last?.snapshot?.summary?.totals || null;
     const st = NEC.stats(p, asAt, last?.snapshot?.summary || null, last?.date || null);
     const prog = NEC.programme(p, asAt);
-    const pay = NEC.payment(p, asAt);
     const opt = NEC.OPTIONS[p.option];
     const f = t.family;
     const head = headlineOf(t);
@@ -261,8 +260,6 @@
     const vsBudget = f === 'cost' || f === 'management' ? t.variance : t.prices - t.budget;
     const drafts = p.reports.filter(r => r.status !== 'issued');
     const nextNo = Math.max(0, ...p.reports.map(r => r.no || 0)) + 1;
-    const lastCe = p.ces.map(c => c.updatedAt).filter(Boolean).sort().pop();
-    const lastEw = p.ews.map(c => c.updatedAt).filter(Boolean).sort().pop();
     const kpi = (k, v, s = '', cls = '') => `<div class="kpi"><div class="k">${k}</div><div class="v ${cls}">${v}</div><div class="s">${s}</div></div>`;
     const sign = n => (n == null ? '' : Math.abs(n) < 0.5 ? 'No change' : `${n > 0 ? '▲' : '▼'} ${money(Math.abs(n))}`);
 
@@ -273,16 +270,9 @@
     k += kpi('Against budget', vsBudget == null ? '—' : (vsBudget > 0 ? '+' : '') + money(vsBudget), `Budget ${money(f === 'cost' || f === 'management' ? t.revisedBudget : t.budget)}`, tone(vsBudget));
     k += kpi('Open CEs', `${st.ceQuoted + st.ceAwaitingQuote}`, `${money(t.ceBudget)} at budget · ${st.ceImpl} implemented`);
 
-    const when = iso => (iso ? new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : 'never');
-    const step = (text, sub, btn) => `<li><span class="t">${text}<small>${sub}</small></span>${btn}</li>`;
-    const steps = [
-      step('Compensation events', `Updated ${when(lastCe)}`, `<button class="btn small" data-action="import" data-type="ces">Paste</button>`),
-      step('Early warnings', `Updated ${when(lastEw)}`, `<button class="btn small" data-action="import" data-type="ews">Paste</button>`),
-      step('Valuation', pay.last ? `No ${pay.last.no} · next ${fmt.dMed(pay.next)}` : 'None yet', `<button class="btn small" data-action="tab" data-tab="payments">Open</button>`)
-    ].join('');
     const repBtn = drafts.length
-      ? `<button class="btn primary wide" data-action="goto-report" data-id="${drafts[0].id}">Continue Report No ${drafts[0].no}</button>`
-      : `<button class="btn primary wide" data-action="new-report">Start Report No ${nextNo}</button>`;
+      ? `<button class="btn primary" data-action="goto-report" data-id="${drafts[0].id}">Continue Report No ${drafts[0].no}</button>`
+      : `<button class="btn primary" data-action="new-report">Start Report No ${nextNo}</button>`;
     const facts = [
       prog.pctDone == null ? null : `${Math.round(prog.pctDone * 100)}% through programme`,
       prog.end ? `Completion ${fmt.dMed(prog.end)}${prog.lateDays > 0 ? ` (${prog.lateDays} days late)` : ''}` : null,
@@ -293,11 +283,10 @@
     let b = 0, fc = 0;
     const cr = rows.map(r => { b += r.budget || 0; fc += r.forecast || 0; return { month: r.month, budgetCum: b, forecastCum: r.forecast == null && !fc ? null : fc, actualCum: r.actualCum }; });
 
-    return `<div class="pagehead"><h1>${esc(p.name)}</h1><span class="pill opt">Option ${opt.code}</span><span class="sp"></span><span class="sub">${facts}</span></div>
+    return `<div class="pagehead"><h1>${esc(p.name)}</h1><span class="pill opt">Option ${opt.code}</span><span class="sp"></span><span class="sub">${facts}</span>${repBtn}</div>
       <div class="kpis">${k}</div>
-      <div class="cols wide-left">
+      <div>
         <div class="panel"><h2>Cashflow</h2>${rows.length ? `<div class="report chartbox bare">${Report.chart(cr, Report.cashflowLabels({ t }), { h: 360 })}</div>` : '<p class="muted">No cashflow yet.</p>'}</div>
-        <div class="panel"><h2>This month</h2><ul class="steps">${steps}</ul>${repBtn}</div>
       </div>`;
   }
 
@@ -378,7 +367,6 @@
       ${secToggle('execExclusions', 'Executive summary: exclusions')}
       ${secToggle('overviewEw', 'Project overview: early warnings')}
       ${secToggle('movement', 'Movement in cost since last report')}
-      ${secToggle('ceTable', 'Compensation events table')}
       ${secToggle('anticipatedChange', 'Anticipated change')}
       ${secToggle('cashflow', 'Cashflow forecast')}
       ${secToggle('costProfile', 'Cost profile')}
@@ -547,7 +535,7 @@
   const SECTION_LABELS = [
     ['ceQuotePosition', 'Implemented CE quotation position'], ['execEw', 'Exec summary: early warnings'], ['execTime', 'Exec summary: time'],
     ['execPayment', 'Exec summary: payment'], ['execCashflow', 'Exec summary: cashflow'], ['execExclusions', 'Exec summary: exclusions'],
-    ['overviewEw', 'Overview: early warnings'], ['movement', 'Movement in cost'], ['ceTable', 'CE table'], ['anticipatedChange', 'Anticipated change'],
+    ['overviewEw', 'Overview: early warnings'], ['movement', 'Movement in cost'], ['anticipatedChange', 'Anticipated change'],
     ['cashflow', 'Cashflow'], ['costProfile', 'Cost profile'], ['ceRegister', 'Appendix: CE register'], ['ewRegister', 'Appendix: EW register'], ['pence', 'Show pence']
   ];
 
