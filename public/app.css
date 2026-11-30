@@ -304,3 +304,14 @@ select.typesel { font-size: 15px; font-weight: 600; padding: 11px 12px; }
 .or-saved { display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; }
 .saved-card { display: flex; gap: 8px; align-items: center; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); }
 select.cmpsel { flex: 1; min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--field); font-size: 13px; }
+
+/* Previous reviews with a delete button; box 3 (site records). */
+.history .hrow { display: flex; align-items: center; gap: 6px; border-bottom: 1px solid var(--line-2); }
+.history .hrow:last-child { border-bottom: 0; }
+.history .hrow > button[data-action="open-review"] { border-bottom: 0; flex: 1; min-width: 0; }
+.history .icon.del { flex: none; opacity: .55; }
+.history .icon.del:hover { opacity: 1; color: var(--bad); }
+.drop.mid.low { min-height: 0; padding: 18px 16px; }
+.rec-result { display: flex; flex-direction: column; gap: 8px; font-size: 13px; padding: 10px 12px; border-radius: 10px; background: var(--good-soft); color: var(--good); }
+.rec-result .btn { color: var(--ink); }
+.upbox > .btn { align-self: flex-start; }

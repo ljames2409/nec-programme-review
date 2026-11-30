@@ -74,19 +74,19 @@ The recommendation is either that the programme supports the quotation, or that 
 Every Accepted Programme is kept with the date it was accepted. A revised programme is compared with the current one by default. A CE quotation is compared with the one current at the dividing date. Any other can be chosen in "Compare with".
 
 ### Programme at the dividing date (from the Supervisor's records)
-For a CE quotation, click **Add site diaries**:
-1. Drop the daily site diaries up to the dividing date (text PDFs or Word; scanned images can't be read).
+For a CE quotation, the review form has a third box, **Site records**:
+1. Drop the daily site diaries up to the dividing date (text PDFs or Word; scanned images can't be read), then click **Find the progress**. The programme in box 2 is the one updated.
 2. The tool matches each diary line to the activities of the Accepted Programme current at the dividing date. It uses the activity names, and the location (WBS) to tell apart activities with the same name.
 3. Check the list and tick what is right. Correct any dates or "% done". Where a line fits several activities, choose which.
 4. Work planned before the dividing date with nothing in the diaries can be treated as done to plan, or as not started.
 5. **Create the programme**: actual progress is applied and the remaining work is rescheduled from the dividing date through the programme's logic and calendars, as P6 does.
 
-Download the result as MS Project XML (opens in MS Project, imports into P6), or use it in "Compare with". The rescheduler reproduces P6's own dates on Bath Road, Farnham Road and Cardiff programmes (over 99.8% of activities identical).
+The report then shows how far the site records moved planned Completion up to the dividing date, and the event's effect measured from there. Download the updated programme as MS Project XML (opens in MS Project, imports into P6), or use it in "Compare with". The rescheduler reproduces P6's own dates on Bath Road, Farnham Road and Cardiff programmes (over 99.8% of activities identical).
 
 ### The report
 The report opens with the verdict, a few plain sentences, the reasons (each with what to do), key numbers, the contract checklist and the draft response. The detail (schedule checks, critical path, changes, contract dates, documents, all findings) is in folded sections at the end. Sections you open are included when you save as PDF.
 
-Use **Save as PDF** to print it, or **Copy response** to paste it into CEMAR.
+Delete a review with the ✕ next to it under Previous reviews, or from inside the report. Use **Save as PDF** to print it, or **Copy response** to paste it into CEMAR.
 
 Projects and reviews are saved in a `data` folder next to the .exe.
 

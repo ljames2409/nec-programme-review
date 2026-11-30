@@ -11,7 +11,7 @@ const { uid } = require('./util');
 const { prepare, classify, applyContractData } = require('./documents');
 const { displayName } = require('./parsers/bytes');
 const acc = require('./accepted');
-const { scanRecords, buildAtDividingDate } = require('./progress');
+const { scanRecords, buildAtDividingDate, recordsEffect } = require('./progress');
 const { toMspXml } = require('./export/mspdi');
 
 const VERSION = '1.0.0';
@@ -66,6 +66,18 @@ async function runReview(job, project, reqBody) {
   job.message = 'Checking the programme…';
   const narratives = (reqBody.narrativeDocs || []).map(n => ({ label: 'Narrative', name: n.name, pages: n.pages || [] }));
   const analysis = analyse(programme, p, { ...meta, sourceFormat: programme.source, compareLabel: compare?.label, clauses: fw.clauses.ce }, earlier, [...loadDocs(p), ...narratives]);
+
+  // Site records to the dividing date: how far progress moved planned Completion before the event, and the
+  // event's effect measured from there.
+  if (meta.type === 'ce' && meta.updateId && analysis.ce) {
+    const u = (p.updates || []).find(x => x.id === meta.updateId);
+    if (u) {
+      try {
+        const at = JSON.parse(fs.readFileSync(store.filePath(p.id, u.file), 'utf8'));
+        analysis.ce.progress = recordsEffect(u, at, analysis.stats.plannedCompletion);
+      } catch (e) { job.notes.push(`The programme at the dividing date could not be read: ${e.message}`); }
+    }
+  }
 
   const id = uid();
   // Keep the programme as read, so later submissions can be compared with it.
@@ -225,12 +237,16 @@ async function api(req, res, parts, query) {
   if (b === 'progress' && (c === 'scan' || c === 'build') && req.method === 'POST') {
     const q = await json(req);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(q.dividingDate || '')) return send(res, 400, { error: 'Enter the dividing date first.' });
-    const { entry, note } = acc.pick(p, { id: q.baseId, dividingDate: q.dividingDate });
-    if (!entry) return send(res, 400, { error: 'Add the Accepted Programme current at the dividing date first.' });
-    const base = (await readProgramme(store.filePath(id, entry.file), entry.name)).programme;
-    const baseInfo = { id: entry.id, name: displayName(entry.name), acceptedDate: entry.acceptedDate, dataDate: base.dataDate, logic: !base.logicUnavailable, note };
+    // The programme to update: whatever is in box 2 of the review (by default the Accepted Programme current
+    // at the dividing date).
+    p._files = Object.fromEntries((p.uploads || []).map(x => [x.id, x]));
+    let src;
+    try { src = earlierSource(p, q.base?.kind && q.base.kind !== 'none' ? q.base : { kind: 'accepted' }, { type: 'ce', dividingDate: q.dividingDate }); }
+    catch (e) { return send(res, 400, { error: `Add the Accepted Programme current at the dividing date in box 2 first. (${e.message})` }); }
+    const base = (await readProgramme(store.filePath(id, src.file), src.fileName)).programme;
+    const baseInfo = { name: displayName(src.name), acceptedDate: src.acceptedDate || null, dataDate: base.dataDate, logic: !base.logicUnavailable, note: src.note || null };
     if (c === 'scan') return send(res, 200, { base: baseInfo, ...scanRecords(base, q.records || [], q.dividingDate) });
-    const label = `the Accepted Programme ${displayName(entry.name)}${entry.acceptedDate ? ` (accepted ${entry.acceptedDate})` : ''}`;
+    const label = src.label;
     const { programme, summary } = buildAtDividingDate(base, label, q.dividingDate, q.updates || [], q.asPlanned !== false);
     const uidv = uid();
     const f = store.saveFile(id, `${uidv}.prog.json`, Buffer.from(JSON.stringify(programme)));

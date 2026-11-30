@@ -266,4 +266,15 @@ function buildAtDividingDate(base, baseLabel, dividingDate, updates, asPlanned) 
   return { programme, summary: { completionWas: was, completionNow: now, movement: days, fromRecords: programme.derived.fromRecords.length, asPlanned: programme.derived.asPlanned } };
 }
 
-module.exports = { scanRecords, applyProgress, buildAtDividingDate, plannedCompletion, datedEntries, parseDate, isoOf };
+// The effect of progress to the dividing date, and of the event measured from that updated programme.
+function recordsEffect(u, atDividing, quotationCompletion) {
+  const at = plannedCompletion(atDividing);
+  const days = (a, b) => (a && b ? Math.round((Date.parse(b) - Date.parse(a)) / 864e5) : null);
+  return {
+    dividingDate: u.dividingDate, fromRecords: u.summary?.fromRecords ?? null, asPlanned: u.summary?.asPlanned ?? null, updateId: u.id,
+    completionBefore: u.summary?.completionWas || null, completionAtDividing: at,
+    progressEffect: days(u.summary?.completionWas, at), eventEffect: days(at, quotationCompletion)
+  };
+}
+
+module.exports = { recordsEffect, scanRecords, applyProgress, buildAtDividingDate, plannedCompletion, datedEntries, parseDate, isoOf };

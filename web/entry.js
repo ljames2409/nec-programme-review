@@ -9,7 +9,7 @@ const { newProject } = require('../src/project');
 const { uid } = require('../src/util');
 const { prepare, classify, applyContractData } = require('../src/documents');
 const acc = require('../src/accepted');
-const { scanRecords, buildAtDividingDate } = require('../src/progress');
+const { scanRecords, buildAtDividingDate, recordsEffect } = require('../src/progress');
 const { toMspXml } = require('../src/export/mspdi');
 
 const VERSION = '1.2.0-web';
@@ -99,7 +99,6 @@ async function earlierProgramme(p, body, meta) {
     const f = await get('files', c.fileId);
     if (!f) throw new Error('The earlier programme file was not found. Please add it again.');
     const programme = readProgramme(f.name, f.bytes);
-    await del('files', f.id);
     return { programme, compare: { kind: 'file', name: displayName(f.name), label: displayName(f.name) } };
   }
   throw new Error('Unknown comparison');
@@ -133,6 +132,13 @@ async function runReview(p, body) {
   const compare = earlier?.compare || null;
   const narratives = (body.narrativeDocs || []).map(n => ({ label: 'Narrative', name: n.name, pages: n.pages || [] }));
   const analysis = analyse(programme, p, { ...meta, sourceFormat: programme.source, compareLabel: compare?.label, clauses: fw.clauses.ce }, earlier?.programme || null, [...await loadDocs(p), ...narratives]);
+  // Site records to the dividing date: how far progress moved planned Completion before the event, and the
+  // event's effect measured from there.
+  if (meta.type === 'ce' && meta.updateId && analysis.ce) {
+    const u = (p.updates || []).find(x => x.id === meta.updateId);
+    const uf = u && await get('files', u.id);
+    if (uf) analysis.ce.progress = recordsEffect(u, readProgramme(uf.name, uf.bytes), analysis.stats.plannedCompletion);
+  }
   const id = uid();
   const review = {
     id, projectId: p.id, createdAt: new Date().toISOString(), meta,
@@ -146,6 +152,7 @@ async function runReview(p, body) {
   // Keep the programme as read (so later submissions can be compared with it), not the uploaded file.
   await put('files', { id: `prog-${id}`, name: `${id}.prog.json`, bytes: progBytes(programme) });
   await del('files', file.id);
+  if (body.compareTo?.kind === 'file' && body.compareTo.fileId) await del('files', body.compareTo.fileId);
   return review;
 }
 
@@ -253,14 +260,15 @@ async function request(method, url, body) {
   // Progress from the Supervisor's records to a dividing date, and the programme updated with it.
   if (b === 'progress' && (c === 'scan' || c === 'build') && method === 'POST') {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(body.dividingDate || '')) throw new Error('Enter the dividing date first.');
-    const { entry, note } = acc.pick(p, { id: body.baseId, dividingDate: body.dividingDate });
-    if (!entry) throw new Error('Add the Accepted Programme current at the dividing date first.');
-    const f = await get('files', entry.id);
-    if (!f) throw new Error('The Accepted Programme file is missing. Please add it again.');
-    const base = readProgramme(f.name, f.bytes);
-    const baseInfo = { id: entry.id, name: displayName(entry.name), acceptedDate: entry.acceptedDate, dataDate: base.dataDate, logic: !base.logicUnavailable, note };
+    // The programme to update: whatever is in box 2 of the review (by default the Accepted Programme current
+    // at the dividing date).
+    let src;
+    try { src = await earlierProgramme(p, { compareTo: body.base?.kind && body.base.kind !== 'none' ? body.base : { kind: 'accepted' } }, { type: 'ce', dividingDate: body.dividingDate }); }
+    catch (e) { throw new Error(`Add the Accepted Programme current at the dividing date in box 2 first. (${e.message})`); }
+    const base = src.programme;
+    const baseInfo = { name: src.compare.name, acceptedDate: src.compare.acceptedDate || null, dataDate: base.dataDate, logic: !base.logicUnavailable, note: src.note || null };
     if (c === 'scan') return { base: baseInfo, ...scanRecords(base, body.records || [], body.dividingDate) };
-    const label = `the Accepted Programme ${displayName(entry.name)}${entry.acceptedDate ? ` (accepted ${entry.acceptedDate})` : ''}`;
+    const label = src.compare.label;
     const { programme, summary } = buildAtDividingDate(base, label, body.dividingDate, body.updates || [], body.asPlanned !== false);
     const u = { id: uid(), name: programme.name, dividingDate: body.dividingDate, base: baseInfo, ceRef: body.ceRef || '', created: new Date().toISOString(), summary };
     await put('files', { id: u.id, name: `${u.id}.prog.json`, bytes: progBytes(programme) });

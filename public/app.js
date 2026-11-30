@@ -66,7 +66,7 @@
   const terms = () => S.state.contracts[S.p.contract] || {};
   const freshReview = () => {
     const type = S.p?.accepted || S.p?.reviews?.length ? 'revised' : 'first';
-    return { file: null, narratives: [], compare: defaultCompare(type), meta: { type, reference: '', submittedDate: today(), narrative: false, implementedCEs: '', ceRef: '', dividingDate: '', quotedDelay: '' } };
+    return { file: null, narratives: [], records: [], updateId: null, compare: defaultCompare(type), meta: { type, reference: '', submittedDate: today(), narrative: false, implementedCEs: '', ceRef: '', dividingDate: '', quotedDelay: '' } };
   };
 
   async function loadState() { S.state = await api('GET', '/api/state'); }
@@ -156,7 +156,8 @@
         : e ? `<div class="hintline">${ICON.check} ${esc(nameOf(e.name))}, accepted ${fd(e.acceptedDate)}.</div>`
         : `<div class="warnline">${ICON.info} No Accepted Programme is dated on or before ${fd(nr.meta.dividingDate)}. Drop it here instead.</div>`;
     }
-    return `<div class="saved-card"><select id="cmpSel" class="cmpsel">${groups}</select><button class="icon" data-action="clear-cmp-file" title="Drop a file instead">✕</button></div>${which}`;
+    return `<div class="saved-card"><select id="cmpSel" class="cmpsel">${groups}</select></div>${which}
+      <div class="drop slim" data-drop="compare">Or drop a different programme · ${FORMATS}<input type="file" hidden accept=".xer,.xml,.mpp,.pdf"></div>`;
   }
   function defaultCompare(type) {
     const p = S.p;
@@ -185,10 +186,10 @@
   function vReview() {
     const p = S.p, nr = S.nr, t = terms(), doc = t.doc || 'programme';
     if (S.busy) return `<div class="narrow"><div class="panel center"><div class="spinner"></div><p>Checking the programme against the contract…</p></div></div>`;
-    const hist = p.reviews.map(r => `<button data-action="open-review" data-id="${r.id}">
+    const hist = p.reviews.map(r => `<div class="hrow"><button data-action="open-review" data-id="${r.id}">
       <span class="t">${esc(r.meta?.reference || r.programme?.name || 'Programme')}</span>
       <span class="pill ${r.verdict}">${esc(Report.verdictLabel(r))}</span>
-      <span class="s">${fd(r.createdAt.slice(0, 10))} · ${esc(TYPE_LABEL[r.meta?.type] || 'First programme')}${p.accepted?.fromReview === r.id ? ' · <b>Accepted Programme</b>' : ''}</span></button>`).join('');
+      <span class="s">${fd(r.createdAt.slice(0, 10))} · ${esc(TYPE_LABEL[r.meta?.type] || 'First programme')}${p.accepted?.fromReview === r.id ? ' · <b>Accepted Programme</b>' : ''}</span></button><button class="icon del" data-action="del-review-row" data-id="${r.id}" title="Delete this review">✕</button></div>`).join('');
 
     const type = nr.meta.type, two = type !== 'first';
     const TYPES = [['first', `First ${doc} (clause 31)`], ['revised', `Revised ${doc} (clause 32)`], ['ce', `Compensation event quotation (clause 62.2)`]];
@@ -196,6 +197,16 @@
     const reviewBox = S.progBusy ? `<div class="drop ${two ? 'mid' : 'big'} busy"><span class="spinner sm"></span><b>${esc(S.progBusy)}</b></div>`
       : nr.file ? `${fileRow(nr.file, 'clear-file')}${readNote(nr.file)}`
       : `<div class="drop ${two ? 'mid' : 'big'}" data-drop="programme"><span class="drop-ic${two ? ' sm' : ''}">${ICON.upload}</span><b>Drop the ${type === 'ce' ? 'quotation programme' : type === 'revised' ? 'revised programme' : 'programme'}</b>${FORMATS}<input type="file" hidden accept=".xer,.xml,.mpp,.pdf,.pp"></div>`;
+    const ceBox = type === 'ce' ? `<div class="ce-box">
+          <div class="sub-title">Compensation event</div>
+          <div class="grid three">
+            ${fld('CE reference', `<input data-nr="ceRef" value="${esc(nr.meta.ceRef || '')}" placeholder="e.g. CE 14">`)}
+            ${fld('Dividing date', `<input type="date" data-nr="dividingDate" value="${esc(nr.meta.dividingDate || '')}">`)}
+            ${fld('Delay quoted (days)', `<input type="number" data-nr="quotedDelay" value="${esc(nr.meta.quotedDelay ?? '')}" placeholder="to planned Completion">`)}
+          </div>
+          <p class="hint">The dividing date is when the instruction was given, or when the event was notified. The quotation programme should be the Accepted Programme current at that date, altered only for this event.</p>
+        </div>` : '';
+    const box3 = type === 'ce' ? `<div class="upbox"><div class="uphead"><span class="n">3</span>Site records<span class="faint">optional · Supervisor's diaries up to the dividing date</span></div>${vRecordsBox()}</div>` : '';
     const boxes = two
       ? `<div class="uploads two"><div class="upbox"><div class="uphead"><span class="n">1</span>${type === 'ce' ? 'Quotation programme' : 'Revised programme'}<span class="faint">to review</span></div>${reviewBox}</div>
           <div class="upbox"><div class="uphead"><span class="n">2</span>${type === 'ce' ? 'Accepted Programme' : 'Earlier programme'}<span class="faint">to compare against</span></div>${vCompareBox()}</div></div>`
@@ -207,21 +218,6 @@
           ${fld('Reference', `<input data-nr="reference" value="${esc(nr.meta.reference)}" placeholder="${type === 'ce' ? 'e.g. CE 14 quotation programme' : 'e.g. Programme 12 rev A'}">`)}
           ${fld('Date submitted', `<input type="date" data-nr="submittedDate" value="${esc(nr.meta.submittedDate)}">`)}
         </div>
-        ${type === 'ce' ? `<div class="ce-box">
-          <div class="sub-title">Compensation event</div>
-          <div class="grid three">
-            ${fld('CE reference', `<input data-nr="ceRef" value="${esc(nr.meta.ceRef || '')}" placeholder="e.g. CE 14">`)}
-            ${fld('Dividing date', `<input type="date" data-nr="dividingDate" value="${esc(nr.meta.dividingDate || '')}">`)}
-            ${fld('Delay quoted (days)', `<input type="number" data-nr="quotedDelay" value="${esc(nr.meta.quotedDelay ?? '')}" placeholder="to planned Completion">`)}
-          </div>
-          <p class="hint">The dividing date is when the instruction was given, or when the event was notified. The quotation programme should be the Accepted Programme current at that date, altered only for this event.</p>
-          ${(() => {
-            const u = (p.updates || []).filter(x => x.dividingDate === nr.meta.dividingDate).pop();
-            return `<div class="upd-line">${u
-              ? `<span>${ICON.check} Programme at ${fd(u.dividingDate)} built from the Supervisor's records. Planned Completion ${fd(u.summary?.completionWas)} → ${fd(u.summary?.completionNow)}.</span><button class="btn small ghost" data-action="dl-update" data-id="${u.id}">Download</button><button class="btn small ghost" data-action="open-update">Rebuild</button>`
-              : `<span class="muted">Optional: update the Accepted Programme to the dividing date with the Supervisor's records.</span><button class="btn small" data-action="open-update">Add site diaries</button>`}</div>`;
-          })()}
-        </div>` : ''}
         <div class="sub-title">Narrative or method statement <span class="faint">optional · read and checked</span></div>
         ${nr.narratives.length ? `<div class="files">${nr.narratives.map((f, i) => fileRow(f, 'clear-narr', i)).join('')}</div>` : ''}
         ${S.docBusy === 'Narrative' ? '<div class="drop slim busy"><span class="spinner sm"></span> Reading…</div>' : `<div class="drop slim" data-drop="narrative">Drop the narrative here · PDF or Word<input type="file" hidden multiple accept=".pdf,.docx,.txt"></div>`}
@@ -233,17 +229,49 @@
       <div class="pagehead"><div><h1>Review a ${esc(doc)}</h1><p class="sub">${esc(p.name)} · ${esc(t.short || '')}${p.mainOption ? ` Option ${esc(p.mainOption)}` : ''}</p></div></div>
       <div class="panel stack hero-panel">
         ${typeSel}
+        ${ceBox}
         ${boxes}
+        ${box3}
         ${rest}
       </div>
       ${hist ? `<div class="section-title">Previous reviews</div><div class="panel history">${hist}</div>` : ''}
     </div>`;
   }
 
+  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  // Box 3 (clause 62.2): the Supervisor's site records up to the dividing date.
+  function vRecordsBox() {
+    const nr = S.nr, recs = nr.records || [];
+    const u = nr.updateId && (S.p.updates || []).find(x => x.id === nr.updateId);
+    const rows = recs.map((r, i) => fileRow({ name: r.name, size: r.size, pagesCount: r.pages.length }, 'rec-del', i)).join('');
+    const drop = S.docBusy === 'Records' ? `<div class="drop slim busy"><span class="spinner sm"></span> ${esc(S.docMsg || 'Reading…')}</div>`
+      : `<div class="drop ${recs.length ? 'slim' : 'mid low'}" data-drop="records">${recs.length ? '<b>Add more diaries</b>' : '<b>Drop the site diaries</b>PDF or Word · all of them up to the dividing date'}<input type="file" hidden multiple accept=".pdf,.docx,.txt"></div>`;
+    let action = '';
+    if (u) {
+      const s2 = u.summary || {};
+      action = `<div class="rec-result"><span>${ICON.check} Up to ${fd(u.dividingDate)} the site records move planned Completion ${fd(s2.completionWas)} → ${fd(s2.completionNow)}${s2.movement ? ` (${Math.abs(s2.movement)} days ${s2.movement > 0 ? 'later' : 'earlier'})` : ''}. This goes in the report.</span>
+        <span class="btnrow"><button class="btn small ghost" data-action="dl-update" data-id="${u.id}">Download programme</button><button class="btn small ghost" data-action="open-update">Check again</button></span></div>`;
+    } else if (recs.length) {
+      const need = !nr.meta.dividingDate ? 'Enter the dividing date above first.' : !compareReady() ? 'Add the Accepted Programme in box 2 first.' : '';
+      action = need ? `<div class="hintline">${ICON.info} ${need}</div>` : `<button class="btn primary" data-action="open-update">Find the progress up to ${fd(nr.meta.dividingDate)}</button>`;
+    }
+    return `${rows ? `<div class="files">${rows}</div>` : ''}${drop}${action}`;
+  }
+  const compareReady = () => { const c = S.nr.compare || {}; return c.kind === 'file' ? !!c.fileId : !!c.kind && c.kind !== 'none'; };
+  const compareSpec = () => { const c = S.nr.compare || { kind: 'none' }; return c.kind === 'file' ? { kind: 'file', fileId: c.fileId } : c; };
+  // A readable name for whatever is in box 2.
+  function compareName() {
+    const c = S.nr.compare || {};
+    if (c.kind === 'file') return c.file?.name || '';
+    if (c.kind === 'accepted') { const e = c.id ? accList().find(x => x.id === c.id) : acceptedAt(S.nr.meta.dividingDate); return e ? `${nameOf(e.name)} (accepted ${fd(e.acceptedDate)})` : 'the Accepted Programme'; }
+    if (c.kind === 'review') { const r = S.p.reviews.find(x => x.id === c.id); return r ? r.programme.name : ''; }
+    if (c.kind === 'update') return 'the programme at the dividing date';
+    return '';
+  }
+
   // ---------- programme at the dividing date, from the Supervisor's records ----------
   function vUpdate() {
     const U = S.upd, nr = S.nr, dd = nr.meta.dividingDate;
-    const base = acceptedAt(dd);
     const backBar = `<div class="pagehead"><div><h1>Programme at the dividing date</h1><p class="sub">${esc(S.p.name)}${nr.meta.ceRef ? ` · ${esc(nr.meta.ceRef)}` : ''}</p></div><button class="btn ghost" data-action="upd-close">← Back to the review</button></div>`;
     if (U.busy) return `<div class="narrow">${backBar}<div class="panel center"><div class="spinner"></div><p>${esc(U.busy)}</p></div></div>`;
 
@@ -252,25 +280,18 @@
       return `<div class="narrow">${backBar}<div class="panel stack hero-panel">
         <div class="result-big"><div><span class="k">Planned Completion</span><b>${fd(s.completionWas)} → ${fd(s.completionNow)}</b>
           <span class="${s.movement > 0 ? 'neg' : 'muted'}">${s.movement == null ? '' : s.movement === 0 ? 'No change' : `${Math.abs(s.movement)} days ${s.movement > 0 ? 'later' : 'earlier'}`}</span></div></div>
-        <p class="muted">${s.fromRecords} activities updated from the Supervisor's records${s.asPlanned ? `, ${s.asPlanned} taken as progressed to plan` : ''}. The remaining work was rescheduled from ${fd(dd)} through the logic of the Accepted Programme.</p>
-        <div class="btnrow"><button class="btn primary" data-action="dl-update" data-id="${U.result.update.id}">Download for MS Project / P6</button><button class="btn" data-action="upd-use">Compare the quotation with it</button></div>
+        <p class="muted">${s.fromRecords} activities updated from the Supervisor's records${s.asPlanned ? `, ${s.asPlanned} taken as progressed to plan` : ''}. The remaining work was rescheduled from ${fd(dd)} through the logic of ${esc(compareName())}.</p>
+        <div class="btnrow"><button class="btn primary" data-action="upd-close">Back to the review</button><button class="btn" data-action="dl-update" data-id="${U.result.update.id}">Download for MS Project / P6</button></div>
         <p class="hint">The download is MS Project XML. It opens in MS Project and can be imported into P6. Activity IDs are kept in an "Activity ID" column.</p>
       </div></div>`;
     }
 
-    const recRows = U.records.map((r, i) => fileRow({ name: r.name, size: r.size, pagesCount: r.pages.length }, 'upd-del-rec', i)).join('');
-    const top = `<div class="panel stack">
-      <div class="grid two">
-        ${fld('Dividing date', `<input type="date" data-nr="dividingDate" value="${esc(dd || '')}">`)}
-        <div class="fld"><span>Accepted Programme current then</span><div class="static">${base ? `${esc(nameOf(base.name))} <span class="faint">accepted ${fd(base.acceptedDate)}</span>` : '<span class="neg">None on or before this date</span>'}</div></div>
-      </div>
-      ${base?.summary?.source === 'pdf' ? `<div class="warnline">${ICON.info} This Accepted Programme was read from a PDF, which has no logic links, so it can't be rescheduled. Add it as a P6 .xer or MS Project file.</div>` : ''}
-      <div class="sub-title">Supervisor's records up to the dividing date <span class="faint">daily site diaries · PDF or Word</span></div>
-      ${recRows ? `<div class="files">${recRows}</div>` : ''}
-      ${S.docBusy === 'Records' ? `<div class="drop slim busy"><span class="spinner sm"></span> ${esc(S.docMsg || 'Reading…')}</div>` : `<div class="drop ${recRows ? 'slim' : 'big'}" data-drop="records">${recRows ? '' : `<span class="drop-ic">${ICON.upload}</span>`}<b>${recRows ? 'Add more diaries' : 'Drop the site diaries here'}</b>${recRows ? '' : 'All of them up to the dividing date, in any order'}<input type="file" hidden multiple accept=".pdf,.docx,.txt"></div>`}
-      ${U.records.length && !U.scan ? `<button class="btn primary big wide" data-action="upd-scan"${!dd || !base ? ' disabled' : ''}>Find the progress</button>` : ''}
-    </div>`;
-    if (!U.scan) return `<div class="narrow">${backBar}${top}</div>`;
+    const top = `<div class="panel"><div class="kv">
+      <div><span>Dividing date</span><b>${fd(dd)}</b></div>
+      <div><span>Programme updated</span><b>${esc(compareName())}</b></div>
+      <div><span>Site records</span><b>${plural((nr.records || []).length, 'file')} · ${plural((nr.records || []).reduce((n, r) => n + r.pages.length, 0), 'page')}</b></div>
+    </div></div>`;
+    if (!U.scan) return `<div class="narrow">${backBar}${top}<div class="panel"><p class="muted">No progress found yet.</p></div></div>`;
 
     const sc = U.scan;
     const evText = r => r.evidence.slice(0, 2).map(e => `<div class="ev"><b>${fd(e.date)}</b> ${esc(e.text.replace(/^[-–•\s]+/, ''))}</div>`).join('') + (r.evidenceCount > 2 ? `<div class="faint">and ${r.evidenceCount - 2} more</div>` : '');
@@ -298,7 +319,7 @@
     const U = S.upd;
     U.busy = 'Reading the diaries and matching them to the programme…'; render();
     try {
-      U.scan = await api('POST', `/api/projects/${S.p.id}/progress/scan`, { dividingDate: S.nr.meta.dividingDate, records: U.records.map(r => ({ name: r.name, pages: r.pages })) });
+      U.scan = await api('POST', `/api/projects/${S.p.id}/progress/scan`, { dividingDate: S.nr.meta.dividingDate, base: compareSpec(), records: (S.nr.records || []).map(r => ({ name: r.name, pages: r.pages })) });
     } catch (e) { toast(e.message); }
     U.busy = null; render();
   }
@@ -307,9 +328,9 @@
     const updates = U.scan.proposals.filter(r => r.include && r.actualStart && (!r.choices || r.picked)).map(r => ({ key: r.key, actualStart: r.actualStart, actualFinish: r.actualFinish || null, pct: +r.pct || 0 }));
     U.busy = 'Updating the programme and rescheduling the remaining work…'; render();
     try {
-      const res = await api('POST', `/api/projects/${S.p.id}/progress/build`, { dividingDate: S.nr.meta.dividingDate, updates, asPlanned: U.asPlanned, ceRef: S.nr.meta.ceRef });
+      const res = await api('POST', `/api/projects/${S.p.id}/progress/build`, { dividingDate: S.nr.meta.dividingDate, base: compareSpec(), updates, asPlanned: U.asPlanned, ceRef: S.nr.meta.ceRef });
       const nr = S.nr; Object.assign(S.p, res.project); S.nr = nr;
-      U.result = res;
+      U.result = res; S.nr.updateId = res.update.id;
     } catch (e) { toast(e.message); }
     U.busy = null; render();
   }
@@ -452,6 +473,7 @@
     if (el.id === 'cmpSel') {
       const [kind, cid] = el.value.split(':');
       S.nr.compare = cid ? { kind, id: cid } : { kind };
+      S.nr.updateId = null; // the site-records result was built from the old box 2 programme
       return render();
     }
     if (el.dataset.path) {
@@ -463,7 +485,7 @@
       if (['contract', 'secondary.x5'].includes(el.dataset.path)) render();
       return;
     }
-    if (el.dataset.nr) { S.nr.meta[el.dataset.nr] = el.value; if (el.dataset.nr === 'dividingDate') return render(); }
+    if (el.dataset.nr) { S.nr.meta[el.dataset.nr] = el.value; if (el.dataset.nr === 'dividingDate') { S.nr.updateId = null; return render(); } }
     if (el.dataset.accDate) {
       try { Object.assign(S.p, await api('PUT', `/api/projects/${S.p.id}/accepted/${el.dataset.accDate}`, { acceptedDate: el.value })); render(); } catch (e) { toast(e.message); }
       return;
@@ -498,7 +520,7 @@
       S[busyKey] = 'Adding…'; render();
       try {
         const f = shown({ ...await upload(await programmeFile(file, msg), 'upload'), size: file.size });
-        if (kind === 'programme') S.nr.file = f; else S.nr.compare = { kind: 'file', file: f, fileId: f.id };
+        if (kind === 'programme') S.nr.file = f; else { S.nr.compare = { kind: 'file', file: f, fileId: f.id }; S.nr.updateId = null; }
       } catch (e) { toast(e.message); }
       S[busyKey] = null;
       return render();
@@ -509,10 +531,10 @@
       try {
         for (const [i, f] of files.entries()) {
           S.docMsg = `Reading ${files.length > 1 ? `${i + 1} of ${files.length}: ` : ''}${f.name}`; render();
-          S.upd.records.push(await readDoc(f, 'Records'));
+          S.nr.records.push(await readDoc(f, 'Records'));
         }
       } catch (e) { toast(e.message); }
-      S.upd.scan = null; S.docBusy = null; render();
+      S.nr.updateId = null; S.docBusy = null; render();
       return;
     }
     S.docBusy = 'Narrative'; S.docMsg = 'Reading…'; render();
@@ -620,13 +642,21 @@
       render();
     },
     'dl-update': el => downloadUpdate(el.dataset.id),
-    'open-update': () => { S.upd = { records: [], scan: null, asPlanned: true, result: null }; window.scrollTo(0, 0); render(); },
+    'open-update': () => { S.upd = { scan: null, asPlanned: true, result: null }; window.scrollTo(0, 0); updScan(); },
+    'rec-del': el => { S.nr.records.splice(+el.dataset.i, 1); S.nr.updateId = null; render(); },
+    'del-review-row': async el => {
+      if (!confirm('Delete this review? This cannot be undone.')) return;
+      try {
+        await api('DELETE', `/api/projects/${S.p.id}/reviews/${el.dataset.id}`);
+        const nr = S.nr; await openProject(S.p.id); S.nr = nr;
+        if (S.nr.compare?.id === el.dataset.id) S.nr.compare = defaultCompare(S.nr.meta.type);
+        render(); toast('Review deleted.');
+      } catch (e) { toast(e.message); }
+    },
     'upd-close': () => { S.upd = null; render(); },
-    'upd-del-rec': el => { S.upd.records.splice(+el.dataset.i, 1); S.upd.scan = null; render(); },
     'upd-scan': () => updScan(),
     'upd-build': () => updBuild(),
     'upd-asplanned': el => { S.upd.asPlanned = el.dataset.v === '1'; render(); },
-    'upd-use': () => { S.nr.compare = { kind: 'update', id: S.upd.result.update.id }; S.upd = null; render(); toast('The quotation will be compared with the programme at the dividing date.'); },
     'del-doc': async el => {
       const np = await api('DELETE', `/api/projects/${S.p.id}/documents/${el.dataset.id}`);
       S.p.documents = np.documents || []; await loadContractData(); render();
@@ -673,6 +703,7 @@
       if (c.kind === 'none' || (c.kind === 'file' && !c.fileId)) throw new Error(`Add the ${S.nr.meta.type === 'ce' ? 'Accepted Programme' : 'earlier programme'} to compare against in box 2, or choose one saved on the project.`);
       const meta = { ...S.nr.meta, narrative: S.nr.meta.narrative || S.nr.narratives.length > 0 };
       if (meta.type !== 'ce') { delete meta.ceRef; delete meta.dividingDate; delete meta.quotedDelay; }
+      else if (S.nr.updateId) meta.updateId = S.nr.updateId;
       const body = { programmeFileId: S.nr.file.id, compareTo: c.kind === 'file' ? { kind: 'file', fileId: c.fileId } : c, meta, narrativeDocs: S.nr.narratives.map(n => ({ name: n.name, pages: n.pages })) };
       const { jobId } = await api('POST', `/api/projects/${S.p.id}/reviews`, body);
       for (;;) {

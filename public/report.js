@@ -115,7 +115,12 @@
     } else out.push('No planned Completion is shown.');
     if (isCE(r) && ce?.hasBaseline) {
       out.push(`The event adds ${plural(ce.activities.length, 'activity', 'activities')} and moves planned Completion ${ce.delay ? `${plural(Math.abs(ce.delay), 'day')} ${ce.delay > 0 ? 'later' : 'earlier'}` : 'by 0 days'}${ce.quotedDelay != null ? `; the quotation says ${plural(ce.quotedDelay, 'day')}` : ''}.`);
-    } else if (c) {
+    }
+    const pr = isCE(r) && ce?.progress;
+    if (pr) {
+      out.push(`Site records to the dividing date (${plain(pr.dividingDate)}) move planned Completion ${pr.progressEffect ? `${plural(Math.abs(pr.progressEffect), 'day')} ${pr.progressEffect > 0 ? 'later' : 'earlier'}` : 'by 0 days'} (${plain(pr.completionBefore)} to ${plain(pr.completionAtDividing)}).${pr.eventEffect != null ? ` Measured from there, the event moves it ${plural(Math.abs(pr.eventEffect), 'day')} ${pr.eventEffect >= 0 ? 'later' : 'earlier'}.` : ''}`);
+    }
+    if (!isCE(r) && c) {
       out.push(`Since ${cmpName(c)}: planned Completion ${c.completionMovement ? `${plural(Math.abs(c.completionMovement), 'day')} ${c.completionMovement > 0 ? 'later' : 'earlier'}` : 'unchanged'}, ${c.added} activities added, ${c.removed} removed.${c.bei != null ? ` ${c.finished} of ${c.plannedToFinish} activities due by now are finished.` : ''}`);
     }
     const counted = a.metrics.filter(m => m.threshold !== 'Informative' && m.pass != null);
@@ -231,6 +236,14 @@
       ${tile('Driving Completion', a.logicAvailable === false ? '–' : new Set([...ce.onCriticalPath, ...(ce.driving || [])].map(x => x.code)).size, a.logicAvailable === false ? 'needs logic (PDF)' : 'event activities', a.logicAvailable !== false && ce.delay > 0 && !ce.onCriticalPath.length && !(ce.driving || []).length ? 'bad' : '')}
     </div>
     <p>Under clause ${esc(cc.delay || '63.5')}, the delay to the Completion Date is assessed as the length of time that, due to the compensation event, planned Completion is later than planned Completion on the ${esc(r.contract.terms.accepted)} current at the dividing date. Key Dates are assessed in the same way using the planned dates for meeting their Conditions. ${!ce.hasBaseline ? `With no ${esc(r.contract.terms.accepted)} to compare with, the ${esc(r.contract.terms.acceptor)} may need to assess the event (clause ${esc(cc.assess || '64.1')}).` : ''}</p>`;
+    if (ce.progress) {
+      const pr = ce.progress;
+      h += `<h3>Progress to the dividing date (Supervisor's records)</h3><div class="tiles">
+        ${tile('Before the records', fd(pr.completionBefore), 'planned Completion')}
+        ${tile('At the dividing date', fd(pr.completionAtDividing), pr.progressEffect == null ? '' : pr.progressEffect === 0 ? 'no change' : `${Math.abs(pr.progressEffect)} days ${pr.progressEffect > 0 ? 'later' : 'earlier'}`, pr.progressEffect > 0 ? 'bad' : '')}
+        ${tile('Event effect from there', pr.eventEffect == null ? '–' : `${pr.eventEffect > 0 ? '+' : ''}${pr.eventEffect} days`, 'to planned Completion', '')}
+      </div><p class="small">${pr.fromRecords ?? 0} activities were updated from the site records${pr.asPlanned ? `, ${pr.asPlanned} taken as progressed to plan` : ''}. Under clause ${esc(cc.delay || '63.5')} the delay is still measured against the Accepted Programme current at the dividing date; this shows the effect on the programme as actually progressed.</p>`;
+    }
     if (ce.activities.length) h += `<h3>Activities for the event</h3>${actTable(ce.activities.slice(0, 40), [['Start', x => fd(x.start)], ['Finish', x => fd(x.finish)], ['Float', x => x.tf ?? '–', 8]])}${more(Math.min(40, ce.activities.length), ce.activities.length)}`;
     if (ce.keyDateMoves?.length) h += `<h3>Key Dates and Sections</h3>${actTable(ce.keyDateMoves, [['Was', x => fd(x.was)], ['Now', x => fd(x.now)], ['Days', x => signed(x.moved), 9, x => (x.moved > 0 ? 'neg' : '')]])}`;
     if (ce.otherDurations?.length) h += `<h3>Other duration changes (not referenced to the event)</h3>${actTable(ce.otherDurations.slice(0, 25), [['Was', x => `${x.was}d`, 10], ['Now', x => `${x.now}d`, 10]])}${more(Math.min(25, ce.otherDurations.length), ce.otherDurationCount)}`;
