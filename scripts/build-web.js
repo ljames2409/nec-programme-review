@@ -32,5 +32,20 @@ const html = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8')
   .replace('<script src="report.js"></script>', '<script src="engine.js"></script>\n<script src="report.js"></script>');
 if (!html.includes('engine.js')) throw new Error('Could not add engine.js to index.html');
 fs.writeFileSync(path.join(out, 'index.html'), html);
+
+// Browsers keep GitHub Pages files for up to 10 minutes, and the cost report frame isn't refreshed by Ctrl+F5.
+// Tag each page's scripts and styles (and the frame's address) with this build, so an update loads at once.
+const stamp = Date.now().toString(36);
+const tag = file => {
+  const p = path.join(out, file);
+  const s = fs.readFileSync(p, 'utf8').replace(/(<(?:script|link)\b[^>]*?\b(?:src|href)=")(?!https?:|\/\/|data:)([^"?#]+\.(?:js|css))"/g, `$1$2?v=${stamp}"`);
+  fs.writeFileSync(p, s);
+};
+tag('index.html');
+tag(path.join('cost', 'index.html'));
+const appJs = path.join(out, 'app.js');
+const app = fs.readFileSync(appJs, 'utf8');
+if (!app.includes('cost/index.html?theme=')) throw new Error('Could not tag the cost report frame address');
+fs.writeFileSync(appJs, app.replace('cost/index.html?theme=', `cost/index.html?v=${stamp}&theme=`));
 fs.writeFileSync(path.join(out, '.nojekyll'), '');
 console.log(`Built web version in ${out}`);
