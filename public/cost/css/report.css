@@ -8,8 +8,18 @@
   --rline: #000;
 }
 
-@page { size: A4 portrait; margin: 12mm 12mm 12mm 12mm; }
-@page landscape { size: A4 landscape; margin: 10mm; }
+@page {
+  size: A4 portrait; margin: 12mm 12mm 12mm 12mm;
+  @top-left { content: ''; }
+  @bottom-left { content: ''; }
+  @bottom-right { content: 'Page ' counter(page) ' of ' counter(pages); font: 7pt Arial, Helvetica, sans-serif; color: #666; }
+}
+@page landscape {
+  size: A4 landscape; margin: 10mm;
+  @top-left { content: ''; }
+  @bottom-left { content: ''; }
+  @bottom-right { content: 'Page ' counter(page) ' of ' counter(pages); font: 7pt Arial, Helvetica, sans-serif; color: #666; }
+}
 
 .report { font: 9.5pt/1.35 Arial, Helvetica, sans-serif; color: var(--rink); }
 .report .page {
@@ -44,7 +54,7 @@
 .report table.kv tr.bad td { color: var(--rneg); }
 
 /* Executive summary table */
-.report table.summary { margin-top: auto; table-layout: fixed; }
+.report table.summary { margin-top: 4mm; table-layout: fixed; break-inside: avoid; }
 .report table.summary th { background: var(--rb); color: #fff; font-weight: 700; text-align: left; padding: 1.5mm 2mm; vertical-align: top; border: 1px solid var(--rline); }
 .report table.summary th.num { text-align: center; }
 .report table.summary tr.pabh th { text-align: center; border: 1px solid var(--rline); }
@@ -64,6 +74,11 @@
 .report .box { border: 1px solid var(--rline); }
 .report .bar { background: var(--rb); color: #fff; font-weight: 700; padding: 1.4mm 2mm; border-top: 1px solid var(--rline); border-bottom: 1px solid var(--rline); }
 .report .box .bar:first-child { border-top: none; }
+/* Each block (heading bar + its table) carries its own sides and bottom, so a page break never leaves the box open. */
+.report .box { border: none; }
+.report .box .bar { border: 1px solid var(--rline); border-top: none; }
+.report .box .bar:first-child { border-top: 1px solid var(--rline); }
+.report .box table.ov { border: 1px solid var(--rline); border-top: none; border-collapse: separate; border-spacing: 0; padding: 2mm 0 3mm; margin: 0; }
 .report table.ov { margin: 2mm 0 3mm; }
 .report table.ov td { padding: 0.35mm 2mm; vertical-align: top; }
 .report table.ov td:first-child { width: 36%; }
@@ -77,14 +92,11 @@
 .report table.grid th.num, .report table.grid th.c { text-align: center; }
 .report table.grid td { padding: 1.6mm 1.5mm; border-left: 1px solid var(--rline); vertical-align: top; }
 .report table.grid tr.sub td { padding-top: 3mm; }
+.report table.grid tfoot { display: table-row-group; break-inside: avoid; }
 .report table.grid tfoot td { border-top: 1px solid var(--rline); padding: 1.2mm 1.5mm; }
 .report table.grid tfoot tr + tr td { border-top: none; }
 .report table.grid tfoot tr.tot td { border-top: 1px solid var(--rline); padding: 2.5mm 1.5mm; }
-.report table.grid.fill { flex: 1; }
-.report table.grid.fill tr { height: 1px; }
-.report table.grid.fill tr.filler { height: auto; }
 .report th.num { white-space: normal; }
-.report .page > table.fill { flex: 1 1 auto; }
 
 /* Cashflow */
 .report table.cf { font-size: 7.5pt; }
@@ -101,7 +113,7 @@
 .report svg .lg { font-size: 13px; fill: #333; }
 .report svg .c-budget-area { fill: var(--rb); stroke: none; }
 .report svg .c-forecast { stroke: #0b5d91; stroke-width: 3; fill: none; }
-.report svg .c-actual { stroke: #9fd3f2; stroke-width: 3; fill: none; }
+.report svg .c-actual { stroke: var(--rgood); stroke-width: 3.5; fill: none; }
 .report .disc { font-size: 7.5pt; border: 1px solid var(--rline); border-top: none; padding: 1.5mm 2mm; }
 
 /* CE register appendix (landscape) */
@@ -113,15 +125,19 @@
 .report table.reg td.st-impl { background: #00b050; color: #fff; font-weight: 700; }
 .report table.reg td.st-budget { background: #ffc000; font-weight: 700; }
 .report table.reg td.st-dead { background: #d9d9d9; }
+.report table.reg tfoot { display: table-row-group; }
 .report table.reg tfoot td { background: #ddeefa; border-top: 1.5px solid var(--rline); }
 .report table.reg thead { display: table-header-group; }
-.report table.reg tr { break-inside: avoid; }
+.report table.reg tr, .report table.grid tr { break-inside: avoid; }
+.report table.grid thead { display: table-header-group; }
+/* Project overview: keep each block (Time, Payment, ...) together. */
+.report .bar { break-after: avoid; }
+.report table.ov { break-inside: avoid; }
 
 @media print {
   html, body { background: #fff !important; }
-  .report .page { box-shadow: none; margin: 0; width: auto; min-height: 0; padding: 0; break-after: page; }
-  .report .page.landscape { width: auto; min-height: 0; padding: 0; }
-  .report .page:not(.landscape) { min-height: 272mm; }
+  .report .page { box-shadow: none; margin: 0; width: auto; min-height: 0; padding: 0 0.6mm; break-after: page; display: block; }
+  .report .page.landscape { width: auto; min-height: 0; padding: 0 0.6mm; }
   .report .page:last-child { break-after: auto; }
   .no-print { display: none !important; }
   .report { -webkit-print-color-adjust: exact; print-color-adjust: exact; }

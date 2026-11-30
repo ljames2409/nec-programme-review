@@ -13,17 +13,18 @@
   }
   function chart(rows, labels, opts = {}) {
     const W = opts.w || 1000, H = opts.h || 430;
-    const m = { l: 92, r: 18, t: 46, b: 64 };
-    const iw = W - m.l - m.r, ih = H - m.t - m.b;
     const series = [
       { key: 'budgetCum', label: labels.budget, cls: 'c-budget', area: true },
-      { key: 'actualCum', label: labels.actual, cls: 'c-actual' },
-      { key: 'forecastCum', label: labels.forecast, cls: 'c-forecast' }
+      { key: 'forecastCum', label: labels.forecast, cls: 'c-forecast' },
+      { key: 'actualCum', label: labels.actual, cls: 'c-actual' }
     ];
     const vals = rows.flatMap(r => series.map(s => r[s.key]).filter(v => v != null));
     const max = Math.max(1, ...vals);
     const step = niceStep(max);
     const top = Math.ceil(max / step) * step;
+    // Room on the left for the longest axis figure and the axis title beside it.
+    const m = { l: Math.max(92, 36 + Math.round(top).toLocaleString('en-GB').length * 7), r: 18, t: 46, b: 64 };
+    const iw = W - m.l - m.r, ih = H - m.t - m.b;
     const n = rows.length;
     const x = i => m.l + (n <= 1 ? iw / 2 : (i * iw) / (n - 1));
     const y = v => m.t + ih - (v / top) * ih;
@@ -116,10 +117,10 @@
     }
 
     const body = rows.map(r => {
-      if (r.head) return `<tr class="sub"><td colspan="3"><u><b>${esc(r.head)}</b></u></td><td></td><td></td></tr>`;
+      if (r.head) return `<tr class="sub"><td><u><b>${esc(r.head)}</b></u></td><td></td><td class="chg"></td><td class="pab"></td><td class="pab"></td></tr>`;
       const cls = [r.total ? 'tot' : '', r.grand ? 'grand' : '', r.boxed ? 'boxed' : '', r.indent ? 'ind' : ''].join(' ');
       const cur = r.text != null ? `<td class="num">${r.text}</td>` : mcell(r.cur, ctx);
-      const chg = r.text != null ? `<td class="num">${r.textChg}</td>` : r.chg === undefined ? '<td></td>' : mcell(r.chg, ctx, 'chg');
+      const chg = r.text != null ? `<td class="num chg">${r.textChg}</td>` : r.chg === undefined ? '<td class="chg"></td>' : mcell(r.chg, ctx, 'chg');
       const bud = r.bud === undefined ? '<td class="pab"></td>' : mcell(r.bud, ctx, 'pab');
       const vr = r.vr === undefined ? '<td class="pab"></td>' : mcell(r.vr, ctx, 'pab');
       return `<tr class="${cls}"><td>${esc(r.label)}</td>${cur}${chg}${bud}${vr}</tr>`;
@@ -229,14 +230,14 @@
     let body = '';
     let group = null;
     for (const r of m.rows) {
-      if (r.group !== group) { group = r.group; body += `<tr class="sub"><td></td><td colspan="3"><b>${esc(group)}</b></td></tr>`; }
+      if (r.group !== group) { group = r.group; body += `<tr class="sub"><td></td><td><b>${esc(group)}</b></td><td></td><td></td></tr>`; }
       const note = ctx.report.notes?.[r.key] || r.reason;
       body += `<tr><td>${esc(r.ref)}</td><td>${esc(r.description)}</td>${mcell(r.change, ctx)}<td>${esc(note)}</td></tr>`;
     }
-    if (!m.rows.length) body = '<tr><td></td><td colspan="3" class="muted">No changes in the period.</td></tr>';
-    return `<table class="grid fill"><colgroup><col style="width:9%"><col style="width:45%"><col style="width:14%"><col style="width:32%"></colgroup>
+    if (!m.rows.length) body = '<tr><td></td><td class="muted">No changes in the period.</td><td></td><td></td></tr>';
+    return `<table class="grid"><colgroup><col style="width:9%"><col style="width:45%"><col style="width:14%"><col style="width:32%"></colgroup>
       <thead><tr><th>Ref</th><th>Description</th><th class="num">Change this Report<br>(£)</th><th>Reason for change</th></tr></thead>
-      <tbody>${body}<tr class="filler"><td></td><td></td><td></td><td></td></tr></tbody>
+      <tbody>${body}</tbody>
       <tfoot><tr><td></td><td class="r"><b>Total Changes in the Period (£)</b></td>${mcell(m.total, ctx, 'b')}<td></td></tr></tfoot></table>`;
   }
 
@@ -248,9 +249,9 @@
       const varr = c.quotation == null ? null : f - c.quotation;
       return `<tr><td>${esc(refCE(ctx, c.ref))}</td><td>${esc(c.description)}</td>${mcell(c.quotation, ctx)}${mcell(f, ctx)}${mcell(varr, ctx)}<td class="c">${NEC.ceCostStatus(c)}</td></tr>`;
     }).join('');
-    return `<table class="grid fill"><colgroup><col style="width:9%"><col style="width:39%"><col style="width:13%"><col style="width:13%"><col style="width:13%"><col style="width:13%"></colgroup>
+    return `<table class="grid"><colgroup><col style="width:9%"><col style="width:39%"><col style="width:13%"><col style="width:13%"><col style="width:13%"><col style="width:13%"></colgroup>
       <thead><tr><th>Ref</th><th>Description</th><th class="num">Contractor's Quotation<br>(£)</th><th class="num">Current Cost Forecast<br>(£)</th><th class="num">Variance<br>(£)</th><th class="c">CE Quotation Status</th></tr></thead>
-      <tbody>${body || '<tr><td></td><td class="muted">No compensation events.</td><td></td><td></td><td></td><td></td></tr>'}<tr class="filler"><td></td><td></td><td></td><td></td><td></td><td></td></tr></tbody>
+      <tbody>${body || '<tr><td></td><td class="muted">No compensation events.</td><td></td><td></td><td></td><td></td></tr>'}</tbody>
       <tfoot>
         <tr><td colspan="2" class="r">Total Implemented</td><td></td>${mcell(t.ceImplemented, ctx)}<td></td><td></td></tr>
         <tr><td colspan="2" class="r">Total Budget</td><td></td>${mcell(t.ceBudget, ctx)}<td></td><td></td></tr>
@@ -262,9 +263,9 @@
     const { v, t } = ctx;
     const body = v.ac.map(a => `<tr><td>${esc(a.ref)}</td><td>${esc(a.description)}</td>${mcell(a.quotation, ctx)}${mcell(a.status === 'Rejected' ? null : a.forecast, ctx)}${mcell(a.quotation == null || a.status === 'Rejected' ? null : (a.forecast || 0) - a.quotation, ctx)}<td class="c">${esc(a.status || 'To agree')}</td></tr>`).join('');
     const tq = t.acQuoteAgreed + t.acQuoteToAgree;
-    return `<table class="grid fill"><colgroup><col style="width:9%"><col style="width:39%"><col style="width:13%"><col style="width:13%"><col style="width:13%"><col style="width:13%"></colgroup>
+    return `<table class="grid"><colgroup><col style="width:9%"><col style="width:39%"><col style="width:13%"><col style="width:13%"><col style="width:13%"><col style="width:13%"></colgroup>
       <thead><tr><th>Ref</th><th>Description</th><th class="num">Contractor's Quotation<br>(£)</th><th class="num">Current Cost Forecast<br>(£)</th><th class="num">Variance<br>(£)</th><th class="c">Cost Status</th></tr></thead>
-      <tbody>${body}<tr class="filler"><td></td><td></td><td></td><td></td><td></td><td></td></tr></tbody>
+      <tbody>${body}</tbody>
       <tfoot>
         <tr><td colspan="2" class="r">Total Agreed (£)</td>${mcell(t.acQuoteAgreed, ctx)}${mcell(t.acAgreed, ctx)}${mcell(t.acAgreed - t.acQuoteAgreed, ctx)}<td></td></tr>
         <tr><td colspan="2" class="r">Total to Agree (£)</td>${mcell(t.acQuoteToAgree, ctx)}${mcell(t.acToAgree, ctx)}${mcell(t.acToAgree - t.acQuoteToAgree, ctx)}<td></td></tr>
@@ -276,9 +277,9 @@
   function costLinesTable(ctx) {
     const { p, t } = ctx;
     const body = (p.costLines || []).map(l => `<tr><td>${esc(l.ref)}</td><td>${esc(l.description)}</td>${mcell(l.budget, ctx)}${mcell(l.committed, ctx)}${mcell(l.forecast, ctx)}${mcell((l.forecast || 0) - (l.budget || 0), ctx)}</tr>`).join('');
-    return `<table class="grid fill"><colgroup><col style="width:9%"><col style="width:39%"><col style="width:13%"><col style="width:13%"><col style="width:13%"><col style="width:13%"></colgroup>
+    return `<table class="grid"><colgroup><col style="width:9%"><col style="width:39%"><col style="width:13%"><col style="width:13%"><col style="width:13%"><col style="width:13%"></colgroup>
       <thead><tr><th>Ref</th><th>${t.family === 'management' ? 'Subcontract package' : 'Cost element'}</th><th class="num">Budget<br>(£)</th><th class="num">${t.family === 'management' ? 'Let / committed' : 'Committed'}<br>(£)</th><th class="num">Forecast Defined Cost<br>(£)</th><th class="num">Variance<br>(£)</th></tr></thead>
-      <tbody>${body}<tr class="filler"><td></td><td></td><td></td><td></td><td></td><td></td></tr></tbody>
+      <tbody>${body}</tbody>
       <tfoot>
         <tr><td colspan="2" class="r">Total Defined Cost</td>${mcell(t.dcLinesBudget, ctx)}<td></td>${mcell(t.dcForecast, ctx)}${mcell(t.dcForecast - t.dcLinesBudget, ctx)}</tr>
         <tr><td colspan="2" class="r">Fee (${t.feePct}%)</td><td></td><td></td>${mcell(t.fee, ctx)}<td></td></tr>
@@ -341,9 +342,9 @@
       total = t.forecastTotal; totalLabel = 'Forecast total of the Prices';
     }
     const body = items.map(i => `<tr><td class="c">${i[0]}</td><td>${esc(i[1])}</td><td class="c">${span}</td>${mcell(i[2], ctx)}<td class="c">${i[3]}</td></tr>`).join('');
-    return `<table class="grid fill"><colgroup><col style="width:7%"><col style="width:47%"><col style="width:16%"><col style="width:15%"><col style="width:15%"></colgroup>
+    return `<table class="grid"><colgroup><col style="width:7%"><col style="width:47%"><col style="width:16%"><col style="width:15%"><col style="width:15%"></colgroup>
       <thead><tr><th class="c">Ref</th><th>Description</th><th class="c">Payment Due Date Forecast</th><th class="num">Current Cost Forecast<br>(£)</th><th class="c">Cost Status</th></tr></thead>
-      <tbody>${body}<tr class="filler"><td></td><td></td><td></td><td></td><td></td></tr></tbody>
+      <tbody>${body}</tbody>
       <tfoot><tr class="tot"><td></td><td class="r"><b>${totalLabel}</b></td><td></td>${mcell(total, ctx, 'b')}<td></td></tr></tfoot></table>`;
   }
 

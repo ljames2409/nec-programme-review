@@ -99,9 +99,11 @@
     if (opt) p.option = opt[1].toUpperCase();
     const head = tables[0]?.[0]?.[0];
     if (!p.client && head) p.client = String(head);
-    if (!p.clientContact) p.clientContact = String(labelled(tables, /^client$/i) || '');
-    if (!p.pm) p.pm = String(labelled(tables, /project manager$/i) || '');
-    if (!p.contractor) p.contractor = String(labelled(tables, /^contractor$/i) || '');
+    // A party's name, not a register entry beside the same word ("Contractor | EW-1") or a placeholder.
+    const party = v => { const x = String(v ?? '').trim(); return /^(n\/?a|tbc|tba|-|[a-z]{2,5}[-\s]?\d+)$/i.test(x) ? '' : x; };
+    if (!p.clientContact) p.clientContact = party(labelled(tables, /^client$/i));
+    if (!p.pm) p.pm = party(labelled(tables, /project manager$/i));
+    if (!p.contractor) p.contractor = party(labelled(tables, /^contractor$/i));
     const d = re => U.date(labelled(tables, re));
     Object.assign(p.programme, {
       startDate: d(/^starting date$/i) || p.programme.startDate,
