@@ -124,54 +124,53 @@
   const DOC_TYPES = ['Contract Data', 'Scope', 'Other'];
   const TYPE_LABEL = { first: 'First programme', revised: 'Revised programme', ce: 'CE quotation programme' };
 
-  // What the submission is compared with: the Accepted Programme, the programme from an earlier review, or another file.
+  // What the submission is compared with: an Accepted Programme, a programme at a dividing date, the programme
+  // from an earlier review, or a file dropped in the second box.
   const nameOf = n => String(n || '').replace(/\.(pdfprog|prog)\.json$/i, '');
   const accList = () => (S.p.acceptedHistory || (S.p.accepted ? [S.p.accepted] : [])).slice().sort((a, b) => (b.acceptedDate || '').localeCompare(a.acceptedDate || ''));
   // The Accepted Programme current at a date (the latest accepted on or before it).
   const acceptedAt = d => { const l = accList(); return (d && l.find(x => x.acceptedDate && x.acceptedDate <= d)) || null; };
+  const readNote = f => (f?.summary ? `<div class="readnote">${ICON.check} ${f.summary.activities} activities${f.summary.dataDate ? ` · data date ${fd(f.summary.dataDate)}` : ''}${f.summary.source === 'pdf' ? ' · from a PDF (no logic links)' : ''}</div>` : '');
 
-  function vCompare() {
-    const p = S.p, nr = S.nr, c = nr.compare || { kind: 'none' }, ce = nr.meta.type === 'ce';
+  // The second upload box (clauses 32 and 62.2): the programme to compare against.
+  function vCompareBox() {
+    const p = S.p, nr = S.nr, c = nr.compare || { kind: 'file' }, ce = nr.meta.type === 'ce';
+    const accs = accList(), ups = (p.updates || []).slice().reverse(), revs = p.reviews.filter(r => r.programme);
     const val = c.kind === 'review' || c.kind === 'update' || (c.kind === 'accepted' && c.id) ? `${c.kind}:${c.id}` : c.kind;
-    const revs = p.reviews.filter(r => r.programme);
-    const accs = accList(), ups = (p.updates || []).slice().reverse();
     const opt = (v, l) => `<option value="${esc(v)}"${val === v ? ' selected' : ''}>${esc(l)}</option>`;
-    const sel = `<select id="cmpSel">
-      ${opt('none', 'Nothing (review this programme on its own)')}
-      ${accs.length ? `<optgroup label="Accepted Programmes">
-        ${opt('accepted', ce ? 'The one current at the dividing date' : 'The current Accepted Programme')}
-        ${accs.map(x => opt(`accepted:${x.id}`, `Accepted ${fd(x.acceptedDate)} · ${nameOf(x.name)}`)).join('')}</optgroup>` : ''}
-      ${ups.length ? `<optgroup label="Programmes at a dividing date">${ups.map(u => opt(`update:${u.id}`, `At ${fd(u.dividingDate)}${u.ceRef ? ` (${u.ceRef})` : ''} · from the Supervisor's records`)).join('')}</optgroup>` : ''}
-      ${revs.length ? `<optgroup label="Programme from an earlier review">${revs.map(r => opt(`review:${r.id}`, `${r.meta?.reference || r.programme.name} · ${fd(r.createdAt.slice(0, 10))}`)).join('')}</optgroup>` : ''}
-      ${opt('file', 'Another programme file…')}
-    </select>`;
-    const need = ce ? 'The Accepted Programme current at the dividing date.'
-      : nr.meta.type === 'revised' ? 'Shows what has changed: dates, durations, logic, float and progress.' : 'Optional: compare with a draft or earlier issue.';
-    // Say which Accepted Programme "current at the dividing date" means.
+    const groups = (accs.length ? `<optgroup label="Accepted Programmes">${opt('accepted', ce ? 'The one current at the dividing date' : 'The current Accepted Programme')}${accs.map(x => opt(`accepted:${x.id}`, `Accepted ${fd(x.acceptedDate)} · ${nameOf(x.name)}`)).join('')}</optgroup>` : '')
+      + (ups.length ? `<optgroup label="Programmes at a dividing date">${ups.map(u => opt(`update:${u.id}`, `At ${fd(u.dividingDate)}${u.ceRef ? ` (${u.ceRef})` : ''} · from the Supervisor's records`)).join('')}</optgroup>` : '')
+      + (revs.length ? `<optgroup label="From an earlier review">${revs.map(r => opt(`review:${r.id}`, `${r.meta?.reference || r.programme.name} · ${fd(r.createdAt.slice(0, 10))}`)).join('')}</optgroup>` : '');
+
+    if (S.cmpBusy) return `<div class="drop mid busy"><span class="spinner sm"></span><b>${esc(S.cmpBusy)}</b></div>`;
+    if (c.kind === 'file' && c.file) return `${fileRow(c.file, 'clear-cmp-file')}${readNote(c.file)}`;
+    if (c.kind === 'file' || c.kind === 'none') {
+      return `<div class="drop mid" data-drop="compare"><span class="drop-ic sm">${ICON.upload}</span><b>${ce ? 'Drop the Accepted Programme' : 'Drop the earlier programme'}</b>${FORMATS}<input type="file" hidden accept=".xer,.xml,.mpp,.pdf"></div>
+        ${groups ? `<div class="or-saved"><span class="faint">or use one saved on this project</span><select id="cmpSel" class="cmpsel"><option value="file">Choose…</option>${groups}</select></div>` : ''}`;
+    }
+    // A programme saved on the project.
     let which = '';
-    if (ce && c.kind === 'accepted' && !c.id) {
-      const e = acceptedAt(nr.meta.dividingDate);
-      which = !nr.meta.dividingDate ? `<div class="hintline">${ICON.info} Enter the dividing date to pick the Accepted Programme current then.</div>`
-        : e ? `<div class="hintline">${ICON.check} Using ${esc(nameOf(e.name))}, accepted ${fd(e.acceptedDate)}.</div>`
-        : `<div class="warnline">${ICON.info} No Accepted Programme is dated on or before ${fd(nr.meta.dividingDate)}. Add it, with the date it was accepted.</div>`;
+    if (c.kind === 'accepted' && !c.id) {
+      const e = ce ? acceptedAt(nr.meta.dividingDate) : p.accepted;
+      which = ce && !nr.meta.dividingDate ? `<div class="hintline">${ICON.info} Enter the dividing date below to pick the one current then.</div>`
+        : e ? `<div class="hintline">${ICON.check} ${esc(nameOf(e.name))}, accepted ${fd(e.acceptedDate)}.</div>`
+        : `<div class="warnline">${ICON.info} No Accepted Programme is dated on or before ${fd(nr.meta.dividingDate)}. Drop it here instead.</div>`;
     }
-    let extra = '';
-    if (c.kind === 'file') {
-      extra = c.file ? fileRow(c.file, 'clear-cmp-file')
-        : S.cmpBusy ? `<div class="drop slim busy"><span class="spinner sm"></span> ${esc(S.cmpBusy)}</div>`
-        : `<div class="drop slim" data-drop="compare">Drop the earlier programme · ${FORMATS}<input type="file" hidden accept=".xer,.xml,.mpp,.pdf"></div>`;
-    }
-    return `<div class="sub-title">Compare with <span class="faint">${need}</span></div>
-      <div class="cmp-row">${sel}<button class="btn small ghost" data-action="pick-accepted" title="Add an Accepted Programme from a file">Add Accepted Programme</button>
-      <input type="file" id="acceptedFile" hidden accept=".xer,.xml,.mpp,.pdf"></div>${extra}${which}
-      ${ce && c.kind === 'none' ? `<div class="warnline">${ICON.info} Without the Accepted Programme the tool can't tell which changes the compensation event caused.</div>` : ''}`;
+    return `<div class="saved-card"><select id="cmpSel" class="cmpsel">${groups}</select><button class="icon" data-action="clear-cmp-file" title="Drop a file instead">✕</button></div>${which}`;
   }
   function defaultCompare(type) {
     const p = S.p;
     if (type === 'first') return { kind: 'none' };
     if (p?.accepted) return { kind: 'accepted' };
     const last = p?.reviews?.find(r => r.programme);
-    return last && type === 'revised' ? { kind: 'review', id: last.id } : { kind: 'none' };
+    return last && type === 'revised' ? { kind: 'review', id: last.id } : { kind: 'file' };
+  }
+  function setType(v) {
+    const was = S.nr.meta.type; S.nr.meta.type = v;
+    // Move to the usual comparison for the new type unless the user chose one.
+    const dflt = defaultCompare(was), c = S.nr.compare;
+    if (!c || (c.kind === dflt.kind && c.id === dflt.id && !c.file)) S.nr.compare = defaultCompare(v);
+    render();
   }
 
   // A PDF programme is read here in the browser: its text and positions are turned into a file the checks can read.
@@ -184,25 +183,27 @@
   const shown = f => f && ({ ...f, name: f.name.replace(/\.(pdfprog|prog)\.json$/i, '') });
 
   function vReview() {
-    const p = S.p, nr = S.nr, t = terms();
+    const p = S.p, nr = S.nr, t = terms(), doc = t.doc || 'programme';
     if (S.busy) return `<div class="narrow"><div class="panel center"><div class="spinner"></div><p>Checking the programme against the contract…</p></div></div>`;
     const hist = p.reviews.map(r => `<button data-action="open-review" data-id="${r.id}">
       <span class="t">${esc(r.meta?.reference || r.programme?.name || 'Programme')}</span>
       <span class="pill ${r.verdict}">${esc(Report.verdictLabel(r))}</span>
       <span class="s">${fd(r.createdAt.slice(0, 10))} · ${esc(TYPE_LABEL[r.meta?.type] || 'First programme')}${p.accepted?.fromReview === r.id ? ' · <b>Accepted Programme</b>' : ''}</span></button>`).join('');
 
-    let form;
-    if (S.progBusy) {
-      form = `<div class="drop big busy"><span class="spinner"></span><b>${esc(S.progBusy)}</b></div>`;
-    } else if (!nr.file) {
-      form = `<div class="drop big" data-drop="programme"><span class="drop-ic">${ICON.upload}</span><b>Drop the programme here</b>or click to choose · ${FORMATS}<input type="file" hidden accept=".xer,.xml,.mpp,.pdf,.pp"></div>`;
-    } else {
-      const type = nr.meta.type;
-      const seg = (v, l, c) => `<button data-action="nr-type" data-v="${v}" class="${type === v ? 'on' : ''}">${l}<small>${c}</small></button>`;
-      form = `${fileRow(nr.file, 'clear-file')}
-        ${nr.file.summary ? `<div class="readnote">${ICON.check} Read ${nr.file.summary.activities} activities${nr.file.summary.dataDate ? ` · data date ${fd(nr.file.summary.dataDate)}` : ''}${nr.file.summary.source === 'pdf' ? ' · from the PDF printout (no logic links)' : ''}</div>` : ''}
-        <div class="seg block three">${seg('first', 'First', `${esc(t.doc || 'programme')} · cl. 31`)}${seg('revised', 'Revised', `${esc(t.doc || 'programme')} · cl. 32`)}${seg('ce', 'CE quotation', `${esc(t.doc || 'programme')} · cl. 62.2`)}</div>
-        <div class="grid two">
+    const type = nr.meta.type, two = type !== 'first';
+    const TYPES = [['first', `First ${doc} (clause 31)`], ['revised', `Revised ${doc} (clause 32)`], ['ce', `Compensation event quotation (clause 62.2)`]];
+    const typeSel = fld('What are you reviewing?', `<select id="typeSel" class="typesel">${TYPES.map(([v, l]) => `<option value="${v}"${type === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>`);
+    const reviewBox = S.progBusy ? `<div class="drop ${two ? 'mid' : 'big'} busy"><span class="spinner sm"></span><b>${esc(S.progBusy)}</b></div>`
+      : nr.file ? `${fileRow(nr.file, 'clear-file')}${readNote(nr.file)}`
+      : `<div class="drop ${two ? 'mid' : 'big'}" data-drop="programme"><span class="drop-ic${two ? ' sm' : ''}">${ICON.upload}</span><b>Drop the ${type === 'ce' ? 'quotation programme' : type === 'revised' ? 'revised programme' : 'programme'}</b>${FORMATS}<input type="file" hidden accept=".xer,.xml,.mpp,.pdf,.pp"></div>`;
+    const boxes = two
+      ? `<div class="uploads two"><div class="upbox"><div class="uphead"><span class="n">1</span>${type === 'ce' ? 'Quotation programme' : 'Revised programme'}<span class="faint">to review</span></div>${reviewBox}</div>
+          <div class="upbox"><div class="uphead"><span class="n">2</span>${type === 'ce' ? 'Accepted Programme' : 'Earlier programme'}<span class="faint">to compare against</span></div>${vCompareBox()}</div></div>`
+      : `<div class="uploads">${reviewBox}</div>`;
+
+    let rest = '';
+    if (nr.file) {
+      rest = `<div class="grid two">
           ${fld('Reference', `<input data-nr="reference" value="${esc(nr.meta.reference)}" placeholder="${type === 'ce' ? 'e.g. CE 14 quotation programme' : 'e.g. Programme 12 rev A'}">`)}
           ${fld('Date submitted', `<input type="date" data-nr="submittedDate" value="${esc(nr.meta.submittedDate)}">`)}
         </div>
@@ -221,7 +222,6 @@
               : `<span class="muted">Optional: update the Accepted Programme to the dividing date with the Supervisor's records.</span><button class="btn small" data-action="open-update">Add site diaries</button>`}</div>`;
           })()}
         </div>` : ''}
-        ${vCompare()}
         <div class="sub-title">Narrative or method statement <span class="faint">optional · read and checked</span></div>
         ${nr.narratives.length ? `<div class="files">${nr.narratives.map((f, i) => fileRow(f, 'clear-narr', i)).join('')}</div>` : ''}
         ${S.docBusy === 'Narrative' ? '<div class="drop slim busy"><span class="spinner sm"></span> Reading…</div>' : `<div class="drop slim" data-drop="narrative">Drop the narrative here · PDF or Word<input type="file" hidden multiple accept=".pdf,.docx,.txt"></div>`}
@@ -230,9 +230,11 @@
         <button class="btn primary big wide" data-action="run">Run review</button>`;
     }
     return `<div class="narrow">
-      <div class="pagehead"><div><h1>Review a ${esc(t.doc || 'programme')}</h1><p class="sub">${esc(p.name)} · ${esc(t.short || '')}${p.mainOption ? ` Option ${esc(p.mainOption)}` : ''}</p></div></div>
+      <div class="pagehead"><div><h1>Review a ${esc(doc)}</h1><p class="sub">${esc(p.name)} · ${esc(t.short || '')}${p.mainOption ? ` Option ${esc(p.mainOption)}` : ''}</p></div></div>
       <div class="panel stack hero-panel">
-        ${form}
+        ${typeSel}
+        ${boxes}
+        ${rest}
       </div>
       ${hist ? `<div class="section-title">Previous reviews</div><div class="panel history">${hist}</div>` : ''}
     </div>`;
@@ -425,7 +427,7 @@
       if (el.value) { location.hash = ''; S.tab = 'review'; await openProject(el.value); render(); }
       return;
     }
-    if (el.id === 'acceptedFile' && el.files[0]) return setAccepted(el.files[0]);
+    if (el.id === 'typeSel') return setType(el.value);
     // The progress table on the dividing-date screen.
     if (S.upd?.scan && (el.dataset.updInc || el.dataset.updPick || el.dataset.updF)) {
       const rows = S.upd.scan.proposals;
@@ -562,13 +564,6 @@
     const nr = S.nr; await openProject(S.p.id); S.nr = nr;
     if (S.nr.compare?.kind === 'none' && S.nr.meta.type !== 'first') S.nr.compare = { kind: 'accepted' };
   }
-  async function setAccepted(file) {
-    const d = await askAcceptedDate(file.name);
-    if (!d) return render();
-    toast('Saving the Accepted Programme…');
-    try { await saveAccepted(file, d); toast('Accepted Programme saved.'); } catch (e) { toast(e.message); }
-    render();
-  }
   // The programme at the dividing date, as MS Project XML (opens in MS Project; imports into P6).
   async function downloadUpdate(uid) {
     try {
@@ -597,13 +592,6 @@
     tab: async el => { S.tab = el.dataset.tab; location.hash = ''; if (S.tab === 'project' && !S.cd) await loadContractData(); render(); },
     theme: () => toggleTheme(),
     'new-project': () => newProjectModal(),
-    'nr-type': el => {
-      const was = S.nr.meta.type; S.nr.meta.type = el.dataset.v;
-      // Move to the usual comparison for the new type unless the user picked one.
-      const dflt = defaultCompare(was);
-      if (!S.nr.compare || (S.nr.compare.kind === dflt.kind && S.nr.compare.id === dflt.id)) S.nr.compare = defaultCompare(el.dataset.v);
-      render();
-    },
     'clear-file': () => { S.nr.file = null; render(); },
     'clear-cmp-file': () => { S.nr.compare = { kind: 'file' }; render(); },
     'set-accepted': async () => {
@@ -617,7 +605,6 @@
       } catch (e) { toast(e.message); }
     },
     'clear-narr': el => { S.nr.narratives.splice(+el.dataset.i, 1); render(); },
-    'pick-accepted': () => document.getElementById('acceptedFile').click(),
     'add-row': el => { (S.p.dates[el.dataset.key] = S.p.dates[el.dataset.key] || []).push({ ref: '', description: '', date: null }); save(); render(); },
     'del-row': el => { S.p.dates[el.dataset.key].splice(+el.dataset.i, 1); save(); render(); },
     'del-accepted': async el => {
@@ -681,8 +668,9 @@
   async function runReview() {
     S.busy = true; render();
     try {
-      const c = S.nr.compare || { kind: 'none' };
-      if (c.kind === 'file' && !c.fileId) throw new Error('Add the earlier programme file, or choose something else to compare with.');
+      // A first programme stands on its own; revised and CE programmes need the programme in box 2.
+      const c = S.nr.meta.type === 'first' ? { kind: 'none' } : S.nr.compare || { kind: 'file' };
+      if (c.kind === 'none' || (c.kind === 'file' && !c.fileId)) throw new Error(`Add the ${S.nr.meta.type === 'ce' ? 'Accepted Programme' : 'earlier programme'} to compare against in box 2, or choose one saved on the project.`);
       const meta = { ...S.nr.meta, narrative: S.nr.meta.narrative || S.nr.narratives.length > 0 };
       if (meta.type !== 'ce') { delete meta.ceRef; delete meta.dividingDate; delete meta.quotedDelay; }
       const body = { programmeFileId: S.nr.file.id, compareTo: c.kind === 'file' ? { kind: 'file', fileId: c.fileId } : c, meta, narrativeDocs: S.nr.narratives.map(n => ({ name: n.name, pages: n.pages })) };

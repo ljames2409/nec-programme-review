@@ -25,12 +25,12 @@ Every push to `main` republishes the web version automatically (see `.github/wor
 2. Check the project name, form of contract and contract dates. The names and Options are under **More details**. Anything you change takes priority over what the documents say.
 
 ### Review tab
-1. Drop in the submitted programme. Supported formats:
+1. Drop the submitted programme in box 1. For a revised (clause 32) or CE quotation (clause 62.2) programme, box 2 takes the programme to compare against: drop a file, or choose one saved on the project. Supported formats:
    - Primavera P6 .xer
    - MS Project .xml
    - MS Project .mpp, converted automatically by the copy of MS Project installed on the PC (desktop only)
    - **PDF** printed from P6, MS Project or Asta. The activity table (IDs, names, durations, dates, float) is read from the PDF text in your browser. A PDF has no logic links, so those checks show as N/A; a scanned (image) PDF can't be read.
-2. Choose the type of submission:
+2. Choose what you are reviewing from the dropdown at the top:
    - **First** programme for acceptance (clause 31)
    - **Revised** programme (clause 32)
    - **CE quotation** programme (clause 62.2): enter the CE reference, the dividing date and the delay quoted.
