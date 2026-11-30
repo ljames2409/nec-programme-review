@@ -99,6 +99,15 @@ Delete a review with the ✕ next to it under Previous reviews, or from inside t
 
 Projects and reviews are saved in a `data` folder next to the .exe.
 
+## Cost report tab
+Each project has a **Cost report** tab: the NEC monthly cost report (CEs, early warnings, payments, cashflow, other costs and the client report), saved with the project. A new cost report starts from the project's details (client, contractor, Project Manager, main Option and dates); finish the contract sums on its **Setup** tab.
+
+Each month, update the registers with **Import register** on the Compensation events or Early warnings tab:
+- drop the Excel/CSV export from CEMAR or Contract Bee, or copy the cells and press Ctrl+V; or
+- **screenshots**: take a screenshot of the register (Win+Shift+S) and press Ctrl+V, or drop one or more screenshots of a long register. The text is read in your browser (Tesseract, included with the app, nothing is uploaded), the table rebuilt, and each figure read a second time on its own. Columns are matched as for Excel; check the references and figures against the screen before importing. Sharp, full-size screenshots read far better than small or compressed ones.
+
+The standalone cost report app in the Dashboard folder still works on its own; projects there are not linked to this app.
+
 ## Building from source
 Requires Node.js 22 or later.
 

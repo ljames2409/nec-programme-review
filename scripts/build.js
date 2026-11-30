@@ -16,7 +16,15 @@ require('esbuild').buildSync({
 });
 
 const assets = {};
-for (const f of fs.readdirSync(path.join(root, 'public'))) assets[f] = path.join(root, 'public', f);
+// Every file in public/, including sub-folders (the cost report app lives in public/cost/).
+const walk = (dir, rel = '') => {
+  for (const f of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (f.isDirectory()) walk(path.join(dir, f.name), `${rel}${f.name}/`);
+    else assets[rel + f.name] = path.join(dir, f.name);
+  }
+};
+walk(path.join(root, 'public'));
+for (const [to, from] of require('./ocr-files')) assets[to] = path.join(root, 'node_modules', from);
 for (const f of ['pdf.min.mjs', 'pdf.worker.min.mjs']) assets[f] = path.join(root, 'node_modules', 'pdfjs-dist', 'build', f);
 const exe = path.join(dist, 'NEC Programme Review.exe');
 const config = {

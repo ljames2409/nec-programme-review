@@ -10,6 +10,7 @@
   const THEME_KEY = 'pr.theme';
   function applyTheme(t) {
     document.documentElement.dataset.theme = t;
+    document.getElementById('costFrame')?.contentWindow?.postMessage({ theme: t }, '*');
     const b = document.getElementById('themeBtn');
     if (b) { b.title = t === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'; b.innerHTML = t === 'dark' ? ICON.sun : ICON.moon; }
   }
@@ -47,7 +48,7 @@
       body: raw ? body : body ? JSON.stringify(body) : undefined
     });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j.error || r.statusText);
+    if (!r.ok) { const e = new Error(j.error || r.statusText); e.status = r.status; throw e; }
     return j;
   }
   const upload = (file, kind, extra = '') => api('POST', `/api/projects/${S.p.id}/files?kind=${kind}&name=${encodeURIComponent(file.name)}${extra}`, file, true);
@@ -90,6 +91,7 @@
     const rid = route();
     if (rid && S.p) return renderReview(rid);
     if (!S.p) { main.innerHTML = vWelcome(); bindDrops(); return; }
+    if (S.tab === 'cost') { main.innerHTML = vCost(); return; }
     main.innerHTML = S.tab === 'project' ? vProject() : S.upd ? vUpdate() : vReview();
     bindDrops();
   }
@@ -100,7 +102,7 @@
       S.state.projects.map(p => `<option value="${p.id}"${S.p?.id === p.id ? ' selected' : ''}>${esc(p.name)}</option>`).join('') +
       '<option disabled>──────────</option><option value="__new">＋ New project…</option>';
     document.getElementById('tabs').innerHTML = S.p && !route()
-      ? [['review', 'Review'], ['project', 'Project']].map(([k, l]) => `<button data-action="tab" data-tab="${k}" class="${S.tab === k ? 'on' : ''}">${l}</button>`).join('')
+      ? [['review', 'Review'], ['project', 'Project'], ['cost', 'Cost report']].map(([k, l]) => `<button data-action="tab" data-tab="${k}" class="${S.tab === k ? 'on' : ''}">${l}</button>`).join('')
       : '';
   }
 
@@ -304,6 +306,23 @@
     if (c.kind === 'update') return 'the programme at the dividing date';
     return '';
   }
+
+  // ---------- cost report ----------
+  // The cost report app runs in a frame; it reads and saves this project's cost report through CostBridge.
+  function vCost() {
+    return `<div class="costwrap"><iframe id="costFrame" title="Cost report" src="cost/index.html?theme=${encodeURIComponent(document.documentElement.dataset.theme || 'dark')}&p=${encodeURIComponent(S.p.id)}"></iframe></div>`;
+  }
+  window.CostBridge = {
+    async request(method, url, body) {
+      const pid = S.p.id;
+      if (method === 'GET' && /\/api\/projects\/?$/.test(url)) return [{ id: pid, name: S.p.name }];
+      if (/\/api\/projects\/[^/?]+$/.test(url)) {
+        if (method === 'GET') return api('GET', `/api/projects/${pid}/cost`);
+        if (method === 'PUT') return api('PUT', `/api/projects/${pid}/cost`, body);
+      }
+      throw new Error('Not available inside the programme review app.');
+    }
+  };
 
   // ---------- programme at the dividing date, from the Supervisor's records ----------
   function vUpdate() {

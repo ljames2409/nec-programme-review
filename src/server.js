@@ -11,6 +11,7 @@ const { uid } = require('./util');
 const { prepare, classify, applyContractData } = require('./documents');
 const { displayName } = require('./parsers/bytes');
 const acc = require('./accepted');
+const { costSeed } = require('./costseed');
 const { analyseCeDocs } = require('./cedocs');
 const { scanRecords, buildAtDividingDate, recordsEffect } = require('./progress');
 const { toMspXml } = require('./export/mspdi');
@@ -214,6 +215,19 @@ async function api(req, res, parts, query) {
     const q = await json(req);
     const r = analyseCeDocs((q.docs || []).map(d => ({ name: d.name, kind: d.kind || null, pages: d.pages || [] })), {});
     return send(res, 200, r ? { list: r.list, suggestedDividingDate: r.suggestedDividingDate, suggestedRef: r.suggestedRef, instruction: r.instruction, notification: r.notification } : { list: [] });
+  }
+  // The cost report for this project (shown in the Cost report tab).
+  if (b === 'cost' && req.method === 'GET') {
+    const c = store.getCost(id);
+    return send(res, 200, c || { __new: true, seed: costSeed(p) });
+  }
+  if (b === 'cost' && req.method === 'PUT') {
+    const { project, baseRev, force } = await json(req);
+    const cur = store.getCost(id);
+    if (cur && !force && (cur._rev || 0) !== (baseRev || 0)) return send(res, 409, { error: 'The cost report was changed elsewhere.' });
+    const rev = (cur?._rev || 0) + 1;
+    store.saveCost(id, { ...project, _rev: rev });
+    return send(res, 200, { rev });
   }
   if (b === 'contract-data' && req.method === 'GET') {
     const r = prepare(p, loadDocs(p));

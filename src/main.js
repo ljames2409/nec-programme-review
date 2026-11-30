@@ -16,10 +16,24 @@ const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const store = require('./store');
 const { createServer, VERSION } = require('./server');
 
+const OCR_FILES = [
+  ['ocr/tesseract.min.js', 'tesseract.js/dist/tesseract.min.js'], ['ocr/worker.min.js', 'tesseract.js/dist/worker.min.js'],
+  ['ocr/tesseract-core-lstm.wasm.js', 'tesseract.js-core/tesseract-core-lstm.wasm.js'],
+  ['ocr/tesseract-core-simd-lstm.wasm.js', 'tesseract.js-core/tesseract-core-simd-lstm.wasm.js'],
+  ['ocr/tesseract-core-relaxedsimd-lstm.wasm.js', 'tesseract.js-core/tesseract-core-relaxedsimd-lstm.wasm.js'],
+  ['ocr/eng.traineddata.gz', '@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz']
+];
+
 function readAsset(name) {
-  if (!/^[\w.-]+$/.test(name)) return null;
+  // Files in public/, including sub-folders such as cost/js/app.js (never anything above it).
+  if (!/^[\w.-]+(\/[\w.-]+)*$/.test(name) || name.split('/').includes('..')) return null;
   if (sea) { try { return Buffer.from(sea.getAsset(name)); } catch { return null; } }
   try { return fs.readFileSync(path.join(PUBLIC_DIR, name)); } catch { /* not in public */ }
+  // The screenshot text reader comes from node_modules when not packaged.
+  if (name.startsWith('ocr/')) {
+    const hit = OCR_FILES.find(([to]) => to === name);
+    if (hit) { try { return fs.readFileSync(path.join(__dirname, '..', 'node_modules', hit[1])); } catch { /* not installed */ } }
+  }
   // pdf.js (for reading PDF contract documents in the browser) comes from node_modules when not packaged.
   if (/^pdf(\.worker)?\.min\.mjs$/.test(name)) {
     try { return fs.readFileSync(path.join(__dirname, '..', 'node_modules', 'pdfjs-dist', 'build', name)); } catch { /* not installed */ }

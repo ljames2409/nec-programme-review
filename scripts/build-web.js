@@ -14,9 +14,18 @@ require('esbuild').buildSync({
   outfile: path.join(out, 'engine.js'), legalComments: 'none', logLevel: 'warning'
 });
 
-for (const f of fs.readdirSync(path.join(root, 'public'))) {
-  if (f !== 'index.html') fs.copyFileSync(path.join(root, 'public', f), path.join(out, f));
-}
+// Every file in public/, including sub-folders (the cost report app lives in public/cost/).
+const copyDir = (from, to, top) => {
+  fs.mkdirSync(to, { recursive: true });
+  for (const f of fs.readdirSync(from, { withFileTypes: true })) {
+    if (f.isDirectory()) copyDir(path.join(from, f.name), path.join(to, f.name), false);
+    else if (!(top && f.name === 'index.html')) fs.copyFileSync(path.join(from, f.name), path.join(to, f.name));
+  }
+};
+copyDir(path.join(root, 'public'), out, true);
+// The text reader for register screenshots in the cost report.
+fs.mkdirSync(path.join(out, 'ocr'), { recursive: true });
+for (const [to, from] of require('./ocr-files')) fs.copyFileSync(path.join(root, 'node_modules', from), path.join(out, to));
 // pdf.js reads PDF contract documents in the browser.
 for (const f of ['pdf.min.mjs', 'pdf.worker.min.mjs']) fs.copyFileSync(path.join(root, 'node_modules', 'pdfjs-dist', 'build', f), path.join(out, f));
 const html = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8')

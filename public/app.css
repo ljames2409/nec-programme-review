@@ -315,3 +315,7 @@ select.cmpsel { flex: 1; min-width: 0; padding: 8px 10px; border: 1px solid var(
 .rec-result { display: flex; flex-direction: column; gap: 8px; font-size: 13px; padding: 10px 12px; border-radius: 10px; background: var(--good-soft); color: var(--good); }
 .rec-result .btn { color: var(--ink); }
 .upbox > .btn { align-self: flex-start; }
+
+/* Cost report tab: the cost report app fills the page under the top bar. */
+.costwrap { margin: -28px -22px -56px; }
+#costFrame { display: block; width: 100%; height: calc(100vh - 100px); border: 0; background: var(--bg); }

@@ -9,6 +9,7 @@ const { newProject } = require('../src/project');
 const { uid } = require('../src/util');
 const { prepare, classify, applyContractData } = require('../src/documents');
 const acc = require('../src/accepted');
+const { costSeed } = require('../src/costseed');
 const { analyseCeDocs } = require('../src/cedocs');
 const { scanRecords, buildAtDividingDate, recordsEffect } = require('../src/progress');
 const { toMspXml } = require('../src/export/mspdi');
@@ -191,6 +192,7 @@ async function request(method, url, body) {
     for (const e of acc.history(p)) await del('files', e.id);
     for (const u of p.updates || []) await del('files', u.id);
     for (const d of p.documents || []) await del('files', d.id);
+    await del('files', `cost-${id}`);
     await del('projects', id);
     return { ok: true };
   }
@@ -238,6 +240,18 @@ async function request(method, url, body) {
   if (b === 'ce-docs' && method === 'POST') {
     const r = analyseCeDocs((body.docs || []).map(d => ({ name: d.name, kind: d.kind || null, pages: d.pages || [] })), {});
     return r ? { list: r.list, suggestedDividingDate: r.suggestedDividingDate, suggestedRef: r.suggestedRef, instruction: r.instruction, notification: r.notification } : { list: [] };
+  }
+  // The cost report for this project (shown in the Cost report tab).
+  if (b === 'cost' && method === 'GET') {
+    const c = await get('files', `cost-${id}`);
+    return c?.data || { __new: true, seed: costSeed(p) };
+  }
+  if (b === 'cost' && method === 'PUT') {
+    const cur = (await get('files', `cost-${id}`))?.data;
+    if (cur && !body.force && (cur._rev || 0) !== (body.baseRev || 0)) { const e = new Error('The cost report was changed elsewhere.'); e.status = 409; throw e; }
+    const rev = (cur?._rev || 0) + 1;
+    await put('files', { id: `cost-${id}`, data: { ...body.project, _rev: rev } });
+    return { rev };
   }
   if (b === 'contract-data' && method === 'GET') {
     const r = prepare(p, await loadDocs(p));

@@ -34,6 +34,13 @@ function saveProject(p) {
   writeJson(path.join(pdir(p.id), 'project.json'), p);
   return p;
 }
+// The project's cost report: one file, with the previous version kept as a backup.
+function getCost(projectId) { return readJson(path.join(pdir(projectId), 'cost.json'), null); }
+function saveCost(projectId, data) {
+  const f = path.join(pdir(projectId), 'cost.json');
+  try { fs.copyFileSync(f, path.join(pdir(projectId), 'cost-backup.json')); } catch { /* first save */ }
+  writeJson(f, data);
+}
 function deleteProject(id) { fs.rmSync(pdir(id), { recursive: true, force: true }); }
 
 function saveFile(projectId, name, buf) {
@@ -57,4 +64,4 @@ function getReview(projectId, id) { return readJson(path.join(pdir(projectId), '
 function saveReview(projectId, r) { writeJson(path.join(pdir(projectId), 'reviews', `${r.id}.json`), r); }
 function deleteReview(projectId, id) { try { fs.unlinkSync(path.join(pdir(projectId), 'reviews', `${path.basename(id)}.json`)); } catch { /* gone */ } }
 
-module.exports = { init, settings, saveSettings, newProject, listProjects, getProject, saveProject, deleteProject, saveFile, filePath, deleteFile, listReviews, getReview, saveReview, deleteReview };
+module.exports = { getCost, saveCost, init, settings, saveSettings, newProject, listProjects, getProject, saveProject, deleteProject, saveFile, filePath, deleteFile, listReviews, getReview, saveReview, deleteReview };
