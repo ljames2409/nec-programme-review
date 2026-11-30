@@ -987,7 +987,7 @@ You can edit any month afterwards.`)) return;
     if (!parsed || !parsed.rows.length) return toast("Couldn't find a table in what was pasted. Try selecting from the column headings to the last row.");
     const im = S.imp;
     im.parsed = parsed;
-    im.map = Importer.guessMap(im.type, parsed.headers, S.p.importMaps[`${im.source}:${im.type}`]);
+    im.map = Importer.guessMap(im.type, parsed.headers, S.p.importMaps[`${im.source}:${im.type}`], parsed.rows);
     im.statusMap = Object.assign({}, S.p.statusMaps[im.source]);
     drawImport();
   }
@@ -997,7 +997,7 @@ You can edit any month afterwards.`)) return;
     if (el.matches('[data-imp-source]')) {
       im.source = el.value;
       try { localStorage.setItem('cr.source', im.source); } catch { /* ignore */ }
-      if (im.parsed) { im.map = Importer.guessMap(im.type, im.parsed.headers, S.p.importMaps[`${im.source}:${im.type}`]); im.statusMap = Object.assign({}, S.p.statusMaps[im.source]); }
+      if (im.parsed) { im.map = Importer.guessMap(im.type, im.parsed.headers, S.p.importMaps[`${im.source}:${im.type}`], im.parsed.rows); im.statusMap = Object.assign({}, S.p.statusMaps[im.source]); }
     } else if (el.dataset.impMap) im.map[el.dataset.impMap] = el.value || undefined;
     else if (el.dataset.impStatus) im.statusMap[el.dataset.impStatus] = el.value;
     else return;

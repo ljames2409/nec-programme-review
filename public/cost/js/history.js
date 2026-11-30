@@ -86,7 +86,7 @@
     }
     const warnings = [];
     if (ceTable) {
-      const map = Importer.guessMap('ces', ceTable.headers, base.importMaps?.['Excel:ces']);
+      const map = Importer.guessMap('ces', ceTable.headers, base.importMaps?.['Excel:ces'], ceTable.rows);
       Importer.apply(p, 'ces', Importer.mapRows('ces', ceTable, map, base.statusMaps?.Excel), 'Excel');
     } else warnings.push('No CE register found.');
     p.valuations = valuations(tables);

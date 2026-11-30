@@ -58,7 +58,8 @@
 
   // ---------- helpers ----------
   const money = (n, ctx, o = {}) => fmt.money(n, { dp: ctx.S.pence ? 2 : 0, ...o });
-  const mcell = (n, ctx, cls = '') => `<td class="num ${cls} ${n < -0.004 ? 'neg' : ''}">${money(n, ctx)}</td>`;
+  const mcell = (n, ctx, cls = '') => `<td class="num ${cls} ${n < -0.004 ? 'neg' : ''}" data-n="${typeof n === 'number' && isFinite(n) ? n : ''}">${money(n, ctx)}</td>`;
+  const pg = ctx => `data-pg data-fmt="${ctx.S.pence ? 2 : 0}"`;
   const lines = s => esc(s || '').split('\n').map(l => `<p>${l || '&nbsp;'}</p>`).join('');
   const refCE = (ctx, ref) => U.fmtRef(ref, 'CE', ctx.p.refStyle?.ce);
   const refEW = (ctx, ref) => U.fmtRef(ref, 'EW', ctx.p.refStyle?.ew);
@@ -235,7 +236,7 @@
       body += `<tr><td>${esc(r.ref)}</td><td>${esc(r.description)}</td>${mcell(r.change, ctx)}<td>${esc(note)}</td></tr>`;
     }
     if (!m.rows.length) body = '<tr><td></td><td class="muted">No changes in the period.</td><td></td><td></td></tr>';
-    return `<table class="grid"><colgroup><col style="width:9%"><col style="width:45%"><col style="width:14%"><col style="width:32%"></colgroup>
+    return `<table class="grid" ${pg(ctx)}><colgroup><col style="width:9%"><col style="width:45%"><col style="width:14%"><col style="width:32%"></colgroup>
       <thead><tr><th>Ref</th><th>Description</th><th class="num">Change this Report<br>(£)</th><th>Reason for change</th></tr></thead>
       <tbody>${body}</tbody>
       <tfoot><tr><td></td><td class="r"><b>Total Changes in the Period (£)</b></td>${mcell(m.total, ctx, 'b')}<td></td></tr></tfoot></table>`;
@@ -249,7 +250,7 @@
       const varr = c.quotation == null ? null : f - c.quotation;
       return `<tr><td>${esc(refCE(ctx, c.ref))}</td><td>${esc(c.description)}</td>${mcell(c.quotation, ctx)}${mcell(f, ctx)}${mcell(varr, ctx)}<td class="c">${NEC.ceCostStatus(c)}</td></tr>`;
     }).join('');
-    return `<table class="grid"><colgroup><col style="width:9%"><col style="width:39%"><col style="width:13%"><col style="width:13%"><col style="width:13%"><col style="width:13%"></colgroup>
+    return `<table class="grid" ${pg(ctx)}><colgroup><col style="width:9%"><col style="width:39%"><col style="width:13%"><col style="width:13%"><col style="width:13%"><col style="width:13%"></colgroup>
       <thead><tr><th>Ref</th><th>Description</th><th class="num">Contractor's Quotation<br>(£)</th><th class="num">Current Cost Forecast<br>(£)</th><th class="num">Variance<br>(£)</th><th class="c">CE Quotation Status</th></tr></thead>
       <tbody>${body || '<tr><td></td><td class="muted">No compensation events.</td><td></td><td></td><td></td><td></td></tr>'}</tbody>
       <tfoot>
@@ -263,7 +264,7 @@
     const { v, t } = ctx;
     const body = v.ac.map(a => `<tr><td>${esc(a.ref)}</td><td>${esc(a.description)}</td>${mcell(a.quotation, ctx)}${mcell(a.status === 'Rejected' ? null : a.forecast, ctx)}${mcell(a.quotation == null || a.status === 'Rejected' ? null : (a.forecast || 0) - a.quotation, ctx)}<td class="c">${esc(a.status || 'To agree')}</td></tr>`).join('');
     const tq = t.acQuoteAgreed + t.acQuoteToAgree;
-    return `<table class="grid"><colgroup><col style="width:9%"><col style="width:39%"><col style="width:13%"><col style="width:13%"><col style="width:13%"><col style="width:13%"></colgroup>
+    return `<table class="grid" ${pg(ctx)}><colgroup><col style="width:9%"><col style="width:39%"><col style="width:13%"><col style="width:13%"><col style="width:13%"><col style="width:13%"></colgroup>
       <thead><tr><th>Ref</th><th>Description</th><th class="num">Contractor's Quotation<br>(£)</th><th class="num">Current Cost Forecast<br>(£)</th><th class="num">Variance<br>(£)</th><th class="c">Cost Status</th></tr></thead>
       <tbody>${body}</tbody>
       <tfoot>
@@ -277,7 +278,7 @@
   function costLinesTable(ctx) {
     const { p, t } = ctx;
     const body = (p.costLines || []).map(l => `<tr><td>${esc(l.ref)}</td><td>${esc(l.description)}</td>${mcell(l.budget, ctx)}${mcell(l.committed, ctx)}${mcell(l.forecast, ctx)}${mcell((l.forecast || 0) - (l.budget || 0), ctx)}</tr>`).join('');
-    return `<table class="grid"><colgroup><col style="width:9%"><col style="width:39%"><col style="width:13%"><col style="width:13%"><col style="width:13%"><col style="width:13%"></colgroup>
+    return `<table class="grid" ${pg(ctx)}><colgroup><col style="width:9%"><col style="width:39%"><col style="width:13%"><col style="width:13%"><col style="width:13%"><col style="width:13%"></colgroup>
       <thead><tr><th>Ref</th><th>${t.family === 'management' ? 'Subcontract package' : 'Cost element'}</th><th class="num">Budget<br>(£)</th><th class="num">${t.family === 'management' ? 'Let / committed' : 'Committed'}<br>(£)</th><th class="num">Forecast Defined Cost<br>(£)</th><th class="num">Variance<br>(£)</th></tr></thead>
       <tbody>${body}</tbody>
       <tfoot>
@@ -342,7 +343,7 @@
       total = t.forecastTotal; totalLabel = 'Forecast total of the Prices';
     }
     const body = items.map(i => `<tr><td class="c">${i[0]}</td><td>${esc(i[1])}</td><td class="c">${span}</td>${mcell(i[2], ctx)}<td class="c">${i[3]}</td></tr>`).join('');
-    return `<table class="grid"><colgroup><col style="width:7%"><col style="width:47%"><col style="width:16%"><col style="width:15%"><col style="width:15%"></colgroup>
+    return `<table class="grid" ${pg(ctx)}><colgroup><col style="width:7%"><col style="width:47%"><col style="width:16%"><col style="width:15%"><col style="width:15%"></colgroup>
       <thead><tr><th class="c">Ref</th><th>Description</th><th class="c">Payment Due Date Forecast</th><th class="num">Current Cost Forecast<br>(£)</th><th class="c">Cost Status</th></tr></thead>
       <tbody>${body}</tbody>
       <tfoot><tr class="tot"><td></td><td class="r"><b>${totalLabel}</b></td><td></td>${mcell(total, ctx, 'b')}<td></td></tr></tfoot></table>`;
@@ -354,16 +355,17 @@
     const statusCls = c => (c.status === 'Implemented' ? 'st-impl' : NEC.DEAD.has(c.status) ? 'st-dead' : 'st-budget');
     const statusTxt = c => (c.status === 'Implemented' ? 'Implemented' : NEC.DEAD.has(c.status) ? (c.status === 'Not accepted' ? 'CE not accepted' : 'Withdrawn') : c.status === 'Notified' ? 'Awaiting quotation' : 'Budget');
     const m2 = n => fmt.money(n, { dp: 2, pound: true, minus: true, zero: '£0.00', blank: '' });
+    const dn = n => (typeof n === 'number' && isFinite(n) ? ` data-n="${n}"` : ' data-n=""');
     const body = v.ces.map(c => {
       const dead = NEC.DEAD.has(c.status);
       const f = NEC.ceForecast(c);
       return `<tr><td class="c b">${esc(refCE(ctx, c.ref))}</td><td class="c">${fmt.dShort(c.dateNotified)}</td><td class="c">${esc(c.notifiedBy)}</td><td>${esc(c.description)}</td>
         <td class="c">${esc(c.clause)}</td><td class="c ${statusCls(c)}">${statusTxt(c)}</td>${sections ? `<td class="c">${esc(c.section || '')}</td>` : ''}
-        <td class="num">${dead ? '£0.00' : m2(c.quotation)}</td><td class="num">${c.status === 'Implemented' ? m2(c.implemented ?? f) : dead ? '£0.00' : ''}</td><td class="num">${m2(f)}</td>
-        <td class="num">${fmt.pct(NEC.ceSavingPct(c))}</td><td class="c">${esc(c.timeImpact ?? '')}</td><td class="narr">${esc(c.narrative || '')}</td></tr>`;
+        <td class="num"${dn(dead ? 0 : c.quotation)}>${dead ? '£0.00' : m2(c.quotation)}</td><td class="num"${dn(c.status === 'Implemented' ? c.implemented ?? f : dead ? 0 : null)}>${c.status === 'Implemented' ? m2(c.implemented ?? f) : dead ? '£0.00' : ''}</td><td class="num"${dn(f)}>${m2(f)}</td>
+        <td class="num">${fmt.pct(NEC.ceSavingPct(c))}</td><td class="c" data-int${/^-?\d+$/.test(String(c.timeImpact ?? '').trim()) ? ` data-n="${+c.timeImpact}"` : ' data-n="0"'}>${esc(c.timeImpact ?? '')}</td><td class="narr">${esc(c.narrative || '')}</td></tr>`;
     }).join('');
     const days = U.sum(v.ces, c => (/^-?\d+$/.test(String(c.timeImpact ?? '').trim()) ? +c.timeImpact : 0));
-    return `<table class="reg">
+    return `<table class="reg" data-pg data-fmt="reg">
       <thead><tr><th>CE Ref</th><th>Date of CE Notification</th><th>Notified by</th><th>Description</th><th>Clause</th><th>CE Quotation Status</th>${sections ? '<th>Section</th>' : ''}
       <th>Contractor Submitted Quotation</th><th>Implemented CE Value (Cl 66.1)</th><th>Current Forecast (including agreed CEs)</th><th>% CE Quotation Saving</th><th>Impact on Completion Date (Days)</th><th>Compensation Event Narrative</th></tr></thead>
       <tbody>${body}</tbody>
@@ -373,7 +375,7 @@
 
   function ewRegister(ctx) {
     const body = ctx.v.ews.slice().sort((a, b) => (U.refNum(a.ref) ?? 0) - (U.refNum(b.ref) ?? 0)).map(e => `<tr><td class="c b">${esc(refEW(ctx, e.ref))}</td><td class="c">${fmt.dShort(e.date)}</td><td class="c">${esc(e.raisedBy || '')}</td><td>${esc(e.description)}</td>${(st => `<td class="c ${st === 'Closed' ? 'st-impl' : 'st-budget'}">${st}${st === 'Closed' && e.replyDate ? `<br><span class="small">${fmt.dShort(e.replyDate)}</span>` : ''}</td>`)(NEC.ewStatus(e, ctx.asAt))}<td class="narr">${esc(e.mitigation || '')}</td></tr>`).join('');
-    return `<table class="reg"><thead><tr><th>EW Ref</th><th>Date notified</th><th>Raised by</th><th>Description</th><th>Status</th><th>Mitigation</th></tr></thead><tbody>${body}</tbody></table>`;
+    return `<table class="reg" data-pg><thead><tr><th>EW Ref</th><th>Date notified</th><th>Raised by</th><th>Description</th><th>Status</th><th>Mitigation</th></tr></thead><tbody>${body}</tbody></table>`;
   }
 
   function render(project, report) {
@@ -402,5 +404,149 @@
     return { html: pages.join('\n'), ctx, auto };
   }
 
-  g.Report = { render, chart, cashflowLabels };
+
+  // ---------- A4 pages ----------
+  // Long tables are split so every page is one A4 sheet: each page's table runs to the foot of the page, ends with
+  // "Carried forward" totals and the next page starts with "Brought forward". Rows are measured as drawn (the screen
+  // page and the printed page have the same content width), so the split matches the printout.
+  function paginate(root) {
+    const probe = document.createElement('div');
+    probe.style.cssText = 'position:absolute;visibility:hidden;height:100mm;width:1px';
+    root.appendChild(probe);
+    const mm = probe.getBoundingClientRect().height / 100;
+    probe.remove();
+    const H = r => r.getBoundingClientRect().height;
+    const contentTop = sec => sec.getBoundingClientRect().top + parseFloat(getComputedStyle(sec).paddingTop);
+    const pageHeight = sec => ((sec.classList.contains('landscape') ? 189.8 : 273) - 3) * mm; // with a little in hand
+    const continued = (sec, upTo) => {
+      const page = document.createElement('section');
+      page.className = sec.className;
+      for (let el = sec.firstElementChild; el && el !== upTo; el = el.nextElementSibling) {
+        const copy = el.cloneNode(true);
+        if (el.tagName === 'H2') copy.textContent += ' (continued)';
+        page.appendChild(copy);
+      }
+      return page;
+    };
+    // Sections of blocks (the project overview) that run past one page carry on to the next, between blocks.
+    for (const sec of [...root.querySelectorAll('section.page')]) {
+      const box = sec.querySelector(':scope > .box');
+      if (!box || sec.querySelector('table[data-pg]')) continue;
+      let cur = sec;
+      for (;;) {
+        const b = cur.querySelector(':scope > .box');
+        if (b.getBoundingClientRect().bottom - contentTop(cur) <= pageHeight(cur)) break;
+        const kids = [...b.children];
+        const bars = kids.filter(k => k.classList.contains('bar'));
+        if (bars.length < 2) break;
+        // Move whole blocks (a heading bar and what follows it) from the end until the page fits.
+        const next = continued(cur, b);
+        const nb = b.cloneNode(false);
+        next.appendChild(nb);
+        cur.parentNode.insertBefore(next, cur.nextSibling);
+        while (b.getBoundingClientRect().bottom - contentTop(cur) > pageHeight(cur) && b.querySelectorAll(':scope > .bar').length > 1) {
+          const lastBar = [...b.children].filter(k => k.classList.contains('bar')).pop();
+          const moving = [];
+          for (let el = lastBar; el; el = el.nextElementSibling) moving.push(el);
+          nb.prepend(...moving);
+        }
+        cur = next;
+      }
+    }
+    for (const sec of [...root.querySelectorAll('section.page')]) {
+      const table = sec.querySelector('table[data-pg]');
+      if (!table) continue;
+      const pageH = pageHeight(sec);
+      const top = contentTop(sec);
+      // Fix the column widths as they are now, so every page of the table lines up and rows keep their height.
+      if (!table.querySelector('colgroup')) {
+        const first = [...table.tBodies[0].rows].find(r => r.cells.length && [...r.cells].every(c => c.colSpan === 1));
+        if (first) {
+          const total = table.getBoundingClientRect().width;
+          const cg = document.createElement('colgroup');
+          for (const c of first.cells) { const col = document.createElement('col'); col.style.width = (c.getBoundingClientRect().width / total * 100).toFixed(3) + '%'; cg.appendChild(col); }
+          table.prepend(cg);
+          table.style.tableLayout = 'fixed';
+        }
+      }
+      const tbody = table.tBodies[0], thead = table.tHead, tfoot = table.tFoot;
+      const headH = table.getBoundingClientRect().top - top; // report header and section title
+      const theadH = thead ? H(thead) : 0;
+      const footH = tfoot ? H(tfoot) : 0;
+      const last = sec.lastElementChild;
+      const afterH = last && last !== table ? last.getBoundingClientRect().bottom - table.getBoundingClientRect().bottom + 2 * mm : 0;
+      const rows = [...tbody.rows];
+      const cols = rows[0] ? [...rows[0].cells].reduce((n, c) => n + c.colSpan, 0) : 0;
+      const totals = !!tfoot && rows.some(r => r.querySelector('td[data-n]'));
+      const fm = table.dataset.fmt;
+      const show = (n, cell) => (cell?.dataset.int != null ? String(Math.round(n)) : fm === 'reg' ? fmt.money(n, { dp: 2, pound: true, minus: true, zero: '£0.00' }) : fmt.money(n, { dp: +fm || 0 }));
+      // Running totals of the summed columns up to (and including) a set of rows.
+      const sums = new Map();
+      const sample = rows.find(r => r.querySelector('td[data-n]'));
+      const firstSum = sample ? [...sample.cells].findIndex(c => c.dataset.n != null) : -1;
+      const add = rs => { for (const r of rs) [...r.cells].forEach((c, i) => { if (c.dataset.n != null && c.dataset.n !== '') sums.set(i, (sums.get(i) || 0) + +c.dataset.n); }); };
+      const totalRow = (label, cls) => {
+        let h = '<tr class="' + cls + '"><td colspan="' + firstSum + '" class="r"><b>' + label + '</b></td>';
+        for (let i = firstSum; i < cols; i++) {
+          const c = sample.cells[i], n = sums.get(i);
+          h += c && c.dataset.n != null && n != null ? '<td class="num b' + (n < -0.004 ? ' neg' : '') + '">' + show(n, c) + '</td>' : '<td></td>';
+        }
+        return h + '</tr>';
+      };
+      // How tall a carried / brought forward line is.
+      let lineH = 0;
+      if (totals) { tbody.insertAdjacentHTML('beforeend', totalRow('Carried forward', 'cf')); lineH = H(tbody.lastElementChild); tbody.lastElementChild.remove(); }
+      // Split the rows: every page but the last keeps room for "carried forward", the last for the totals.
+      const room = (first, isLast) => pageH - headH - theadH - (first ? 0 : lineH) - (isLast ? footH + afterH : lineH);
+      const pages = [[]];
+      let used = 0;
+      rows.forEach(r => {
+        const h = H(r);
+        if (used + h > room(pages.length === 1, false) && pages[pages.length - 1].length) { pages.push([]); used = 0; }
+        pages[pages.length - 1].push(r); used += h;
+      });
+      // The totals must fit under the last page's rows: move rows on to a new page until they do.
+      const lastFits = () => U.sum(pages[pages.length - 1], H) <= room(pages.length === 1, true);
+      if (!lastFits()) {
+        const spill = [];
+        while (!lastFits() && pages[pages.length - 1].length) spill.unshift(pages[pages.length - 1].pop());
+        pages.push(spill);
+      }
+      const filler = () => (tfoot ? '<tr class="filler">' + '<td></td>'.repeat(cols) + '</tr>' : '');
+      if (pages.length === 1) {
+        sec.classList.add('pg');
+        if (tfoot) tbody.insertAdjacentHTML('beforeend', filler());
+        continue;
+      }
+      const title = sec.querySelector('h2');
+      const after = [];
+      for (let el = table.nextElementSibling; el; el = el.nextElementSibling) after.push(el);
+      pages.forEach((chunk, i) => {
+        const isLast = i === pages.length - 1;
+        const page = document.createElement('section');
+        page.className = sec.className + ' pg';
+        for (let el = sec.firstElementChild; el && el !== table; el = el.nextElementSibling) {
+          const copy = el.cloneNode(true);
+          if (el === title && i) copy.textContent += ' (continued)';
+          page.appendChild(copy);
+        }
+        const t = table.cloneNode(false);
+        for (const k of table.children) if (k.tagName === 'COLGROUP' || k.tagName === 'THEAD') t.appendChild(k.cloneNode(true));
+        const body = document.createElement('tbody');
+        if (i && totals) body.insertAdjacentHTML('beforeend', totalRow('Brought forward', 'bf'));
+        chunk.forEach(r => body.appendChild(r));
+        body.insertAdjacentHTML('beforeend', filler());
+        t.appendChild(body);
+        add(chunk);
+        if (isLast) { if (tfoot) t.appendChild(tfoot); }
+        else if (totals) { const f = document.createElement('tfoot'); f.innerHTML = totalRow('Carried forward', 'cf'); t.appendChild(f); }
+        page.appendChild(t);
+        if (isLast) after.forEach(el => page.appendChild(el));
+        sec.parentNode.insertBefore(page, sec);
+      });
+      sec.remove();
+    }
+  }
+
+  g.Report = { render, chart, cashflowLabels, paginate };
 })(typeof window !== 'undefined' ? window : globalThis);

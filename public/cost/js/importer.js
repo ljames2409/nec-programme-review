@@ -12,14 +12,15 @@
       keyField: 'ref',
       fields: [
         { k: 'ref', label: 'CE ref', req: true, re: REF_RE },
-        { k: 'implementedDate', label: 'Date implemented', type: 'date', re: /implement\w*\s*date|date\s*(of\s*)?implement|accept\w*\s*date/i },
+        { k: 'implementedDate', label: 'Date implemented', type: 'date', re: /implement\w*\s*date|date\s*(of\s*)?implement|accept\w*\s*date/i, ifDates: /^implement(ed|ation)?$/i },
         { k: 'dateNotified', label: 'Date notified', type: 'date', re: /notif\w*.*date|date.*notif|date\s*raised|raised\s*(on|date)|^date$|created/i },
         { k: 'timeImpact', label: 'Impact on Completion (days)', re: /impact|delay|days|completion|programme|time/i, not: /date\s*(of|notif)|notif/i },
         { k: 'quotation', label: "Contractor's quotation", type: 'money', re: /quot|submitted|contractor.*(value|amount|price)|proposed/i, not: /%|saving|status|date|required|due\b|weeks|\bby\b/i },
         { k: 'implemented', label: 'Implemented value', type: 'money', re: /implement|accepted\s*(value|amount)|agreed\s*(value|amount)|assessed|pm.*(assess|value)|final\s*value/i, not: /%|date|status/i },
         { k: 'forecastManual', label: 'Forecast / budget', type: 'money', re: /forecast|budget|estimate|anticipated/i, not: /%|date|status/i },
+        { k: 'price', label: 'Price (new CEs only)', type: 'money', re: /^(price|value|amount)$/i },
         { k: 'status', label: 'Status', re: /status|stage|state/i },
-        { k: 'notifiedBy', label: 'Notified by', re: /notified\s*by|raised\s*by|originator|^from$|author|created\s*by|^party$/i },
+        { k: 'notifiedBy', label: 'Notified by', re: /notified\s*by|raised\s*by|originator|^from$|^party$|author|created\s*by/i, prefer: /^from$|^party$/i },
         { k: 'description', label: 'Description / title', re: /title|description|subject|summary|^name$|^event$/i },
         { k: 'clause', label: 'Clause', re: /clause|60\.|event\s*type|^type$/i },
         { k: 'section', label: 'Section', re: /section|area|workstream|location/i },
@@ -254,14 +255,26 @@
     return bestTable(type, tablesFromText(decodeText(await file.arrayBuffer())));
   }
 
-  function guessMap(type, headers, saved) {
+  // rows (optional): the data under the headers, so a column of dates is never taken as money (CEMAR's "Implemented").
+  function guessMap(type, headers, saved, rows) {
+    const DATE_RE = /^\s*(\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}|\d{4}-\d{2}-\d{2})\b/;
+    const dateCol = h => {
+      const i = headers.indexOf(h);
+      if (!rows || i < 0) return false;
+      const vals = rows.map(r => String(r[i] ?? '').trim()).filter(v => v && !/^content unavailable$/i.test(v)).slice(0, 60);
+      return vals.length > 0 && vals.filter(v => DATE_RE.test(v)).length / vals.length >= 0.6;
+    };
     const fits = saved && Object.values(saved).every(h => !h || headers.includes(h));
     const map = fits ? { ...saved } : {};
-    for (const fd of TYPES[type].fields) if (map[fd.k] && fd.not && fd.not.test(map[fd.k])) delete map[fd.k];
+    for (const fd of TYPES[type].fields) {
+      if (map[fd.k] && ((fd.not && fd.not.test(map[fd.k])) || (fd.type === 'money' && dateCol(map[fd.k])))) delete map[fd.k];
+    }
     const used = new Set(Object.values(map).filter(Boolean));
     for (const f of TYPES[type].fields) {
       if (f.k in map) continue;
-      const h = headers.find(x => !used.has(x) && f.re.test(x) && !(f.not && f.not.test(x)));
+      const ok = x => !used.has(x) && !(f.not && f.not.test(x)) && !(f.type === 'money' && dateCol(x)) &&
+        (f.re.test(x) || (f.ifDates && f.ifDates.test(x) && dateCol(x)));
+      const h = (f.prefer && headers.find(x => f.prefer.test(x) && ok(x))) || headers.find(ok);
       if (h) { map[f.k] = h; used.add(h); }
     }
     return map;
@@ -270,7 +283,7 @@
   function convert(f, raw) {
     // CEMAR shows "Content unavailable" where it hides the text: treat it as blank.
     if (raw == null || clean(raw) === '' || /^content unavailable$/i.test(clean(raw))) return null;
-    if (f.type === 'money') return U.num(raw);
+    if (f.type === 'money') return /^\s*\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}\s*$/.test(String(raw)) ? null : U.num(raw);
     if (f.type === 'date') return U.date(raw);
     if (f.type === 'month') return U.month(raw);
     return clean(raw);
@@ -295,6 +308,8 @@
       if (type === 'ews' && 'status' in o) o.status = NEC.guessEwStatus(o.status);
       if (type === 'ews' && o.replyDate) o.status = 'Closed';
       if (type === 'ces' && o.timeImpact != null) o.timeImpact = String(o.timeImpact);
+      // CEMAR names the event type "(1) PM instruction changing the Scope": the reports show it as "60.1 (1)".
+      if (type === 'ces' && o.clause) { const m = String(o.clause).match(/^\s*\((\d{1,2})\)/); if (m) o.clause = `60.1 (${m[1]})`; }
       out.push(o);
     }
     return out;
@@ -308,9 +323,14 @@
     const list = type === 'cashflow' ? (p.cashflow.rows || []) : (p[type] || []);
     const byKey = new Map(list.map(x => [x.key || keyOf(type, x), x]));
     const res = { add: [], update: [], same: 0 };
-    for (const r of rows) {
+    for (let r of rows) {
       const k = keyOf(type, r);
       const cur = byKey.get(k);
+      if (type === 'ces' && 'price' in r) {
+        const { price, ...rest } = r;
+        if (!cur && price != null && rest.forecastManual == null) rest.forecastManual = price;
+        r = rest;
+      }
       if (!cur) { res.add.push(r); continue; }
       const changed = Object.keys(r).filter(f => r[f] != null && r[f] !== '' && JSON.stringify(cur[f]) !== JSON.stringify(r[f]));
       if (changed.length) res.update.push({ cur, r, changed });

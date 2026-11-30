@@ -43,6 +43,7 @@ const tag = file => {
 };
 tag('index.html');
 tag(path.join('cost', 'index.html'));
+tag(path.join('cost', 'report.html'));
 const appJs = path.join(out, 'app.js');
 const app = fs.readFileSync(appJs, 'utf8');
 if (!app.includes('cost/index.html?theme=')) throw new Error('Could not tag the cost report frame address');

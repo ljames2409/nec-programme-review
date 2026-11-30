@@ -47,6 +47,9 @@
     if (!report) throw new Error('Report not found');
     const res = Report.render(project, report);
     out.innerHTML = res.html;
+    // Split long tables into A4 pages with carried / brought forward totals (after fonts are ready, so rows measure true).
+    if (document.fonts && document.fonts.ready) await document.fonts.ready;
+    Report.paginate(out);
     const name = `${project.reportTitle || project.name} - Cost Report No ${report.no}`;
     document.title = name;
     document.getElementById('title').textContent = name + (report.status === 'issued' ? ' (issued)' : ' (draft)');
