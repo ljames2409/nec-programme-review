@@ -321,6 +321,11 @@
         if (method === 'PUT') return api('PUT', `/api/projects/${pid}/cost`, body);
       }
       throw new Error('Not available inside the programme review app.');
+    },
+    async programmeDates(file, onMsg = () => {}) {
+      const f = await programmeFile(file, onMsg);
+      onMsg('Reading the programme…');
+      return api('POST', `/api/projects/${S.p.id}/programme-dates?name=${encodeURIComponent(f.name)}`, f, true);
     }
   };
 

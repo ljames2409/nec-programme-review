@@ -8,7 +8,7 @@
     ceQ: '', ceStatus: '', ewQ: '', imp: null
   };
   const TABS = [
-    ['dashboard', 'Overview'], ['ces', 'Compensation events'], ['ews', 'Early warnings'], ['payments', 'Payments'],
+    ['dashboard', 'Overview'], ['ces', 'Compensation events'], ['ews', 'Early warnings'], ['programme', 'Programme'], ['payments', 'Payments'],
     ['cashflow', 'Cashflow'], ['costs', 'Other costs'], ['reports', 'Reports'], ['setup', 'Setup']
   ];
 
@@ -78,6 +78,7 @@
     }
     for (const c of p.ces) if (!c.key) c.key = U.refKey(c.ref);
     for (const e of p.ews) { if (!e.key) e.key = U.refKey(e.ref); if (e.replyDate) e.status = 'Closed'; }
+    for (const [k, old] of Object.entries(NEC.OLD_TEXT || {})) if (p.text[k] === old) p.text[k] = NEC.DEFAULT_TEXT[k];
     return p;
   }
 
@@ -208,6 +209,7 @@
       if (el) { el.focus({ preventScroll: true }); if (selStart != null) safe(() => el.setSelectionRange(selStart, selStart)); }
     }
     if (S.tab === 'reports') refreshPreview();
+    if (S.tab === 'programme') bindProgramme();
     if (S.ceQ && S.tab === 'ces') filterRows('ceQ');
     if (S.ewQ && S.tab === 'ews') filterRows('ewQ');
   }
@@ -339,17 +341,7 @@
       <div>${chk(B('secondary.x16'), p.secondary.x16, 'X16 Retention')}${p.secondary.x16 ? field('Retention percentage (%)', inp(B('secondary.retentionPct'), p.secondary.retentionPct, 'num')) : ''}</div>
     </div></details>
 
-    <div class="panel"><h2>Programme</h2><div class="grid2">
-      ${field('Starting Date', inp(B('programme.startDate'), gp.startDate, 'date'))}
-      ${field('Access Date', inp(B('programme.accessDate'), gp.accessDate, 'date'))}
-      ${field('Completion Date at tender', inp(B('programme.tenderCompletion'), gp.tenderCompletion, 'date'))}
-      ${field('Current Completion Date', inp(B('programme.completionDate'), gp.completionDate, 'date'), 'Including any extension from implemented CEs.')}
-      ${field("Contractor's planned Completion", inp(B('programme.plannedCompletion'), gp.plannedCompletion, 'date'))}
-      ${field('Planned Completion note', inp(B('programme.plannedNote'), gp.plannedNote, 'text', 'placeholder="e.g. As per Programme 14"'))}
-      ${field('Anticipated Completion (optional)', inp(B('programme.anticipatedCompletion'), gp.anticipatedCompletion, 'date'))}
-      ${field('Anticipated Completion note', inp(B('programme.anticipatedNote'), gp.anticipatedNote))}
-      ${field('Measure programme weeks from', sel(B('programme.measureFrom'), gp.measureFrom, [['start', 'Starting Date'], ['access', 'Access Date']]))}
-    </div></div>
+    <div class="panel"><h2>Programme</h2><p class="muted">The programme dates are on the <a href="#" data-action="tab" data-tab="programme">Programme</a> tab, where the latest programme can be dropped in.</p></div>
 
     <details class="panel fold"><summary>Payment dates and references</summary><div class="grid2">
       ${field('Assessment day of the month', sel(B('payment.assessmentDay'), p.payment.assessmentDay, [['last', 'Last day of the month'], ...Array.from({ length: 31 }, (_, i) => [String(i + 1), String(i + 1)])]))}
@@ -366,7 +358,7 @@
       ${secToggle('execCashflow', 'Executive summary: cashflow')}
       ${secToggle('execExclusions', 'Executive summary: exclusions')}
       ${secToggle('overviewEw', 'Project overview: early warnings')}
-      ${secToggle('movement', 'Movement in cost since last report')}
+      ${secToggle('movementTable', 'Movement in cost since last report (table)')}
       ${secToggle('anticipatedChange', 'Anticipated change')}
       ${secToggle('cashflow', 'Cashflow forecast')}
       ${secToggle('costProfile', 'Cost profile')}
@@ -444,6 +436,81 @@
       <button class="btn ghost" data-action="add-row" data-rlist="ews">＋ Add</button></div>
       ${p.ews.length ? `<div class="tablewrap"><table class="data"><thead><tr><th>Ref</th><th>Notified</th><th>Raised by</th><th>Description</th><th>Replied</th><th>Status</th><th>Mitigation</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
         : '<div class="panel empty"><p>No early warnings yet.</p><button class="btn primary" data-action="import" data-type="ews">Import the EW register</button></div>'}`;
+  }
+
+  // ---- Programme: drop the latest programme to bring planned Completion (and the Completion Date) up to date ----
+  function vProgramme() {
+    const p = S.p, gp = p.programme, P = S.prog || {};
+    const hist = (gp.history || []).slice().reverse();
+    const fd = d => (d ? fmt.dMed(d) : '–');
+    let top;
+    if (P.busy) top = `<div class="panel"><div class="paste-zone"><b>${esc(P.busy)}</b></div></div>`;
+    else if (P.result) {
+      const r = P.result;
+      const ch = (label, was, now) => `<tr><td>${label}</td><td>${fd(was)}</td><td><b>${fd(now)}</b></td><td>${was && now && was !== now ? `<span class="${now > was ? 'neg' : 'pos'}">${Math.abs(U.daysBetween(was, now))} days ${now > was ? 'later' : 'earlier'}</span>` : was && now ? '<span class="muted">No change</span>' : ''}</td></tr>`;
+      const cdLater = r.completionDate && (!gp.completionDate || r.completionDate >= gp.completionDate);
+      top = `<div class="panel"><h2>${esc(r.name)}</h2>
+        <p class="muted">Data date ${fd(r.dataDate)} · ${r.activities} activities${r.plannedBy ? ` · planned Completion is “${esc(r.plannedBy.name)}”` : ''}</p>
+        <div class="tablewrap"><table class="data"><thead><tr><th></th><th>In the report now</th><th>From this programme</th><th></th></tr></thead><tbody>
+          ${ch("Contractor's planned Completion", gp.plannedCompletion, r.plannedCompletion)}
+          ${r.completionDate ? ch(`Completion Date <span class="muted">(“${esc(r.completionBy?.name || '')}”)</span>`, gp.completionDate, r.completionDate) : ''}
+          ${!gp.startDate && r.start ? ch('Starting Date', gp.startDate, r.start) : ''}
+        </tbody></table></div>
+        ${r.completionDate ? `<label class="chk"><input type="checkbox" id="progCd"${cdLater ? ' checked' : ''}> Also update the Completion Date${cdLater ? '' : ' (the programme shows an earlier date than the report: it may not include implemented compensation events)'}</label>` : '<p class="muted">The programme has no separate contractual Completion Date milestone, so the Completion Date is left as it is.</p>'}
+        <p class="muted">The planned Completion note becomes “As per ${esc(r.name)}”.</p>
+        <div class="toolbar"><button class="btn primary" data-action="prog-apply">Update the report</button><button class="btn ghost" data-action="prog-cancel">Cancel</button></div></div>`;
+    } else {
+      top = `<div class="panel"><h2>Latest programme</h2>
+        <div class="paste-zone" id="progZone" tabindex="0"><b>Drop the latest programme here</b><br><span>P6 .xer · MS Project .xml or .mpp · PDF · or <label class="link">browse<input type="file" id="progFile" accept=".xer,.xml,.mpp,.pdf" hidden></label></span></div>
+        <p class="muted">The Contractor's planned Completion (and the Completion Date, where the programme shows it) are read and shown before anything changes.</p></div>`;
+    }
+    const dates = `<div class="panel"><h2>Programme dates</h2><div class="grid2">
+      ${field('Starting Date', inp(B('programme.startDate'), gp.startDate, 'date'))}
+      ${field('Access Date', inp(B('programme.accessDate'), gp.accessDate, 'date'))}
+      ${field('Completion Date at tender', inp(B('programme.tenderCompletion'), gp.tenderCompletion, 'date'))}
+      ${field('Current Completion Date', inp(B('programme.completionDate'), gp.completionDate, 'date'), 'Including any extension from implemented CEs.')}
+      ${field("Contractor's planned Completion", inp(B('programme.plannedCompletion'), gp.plannedCompletion, 'date'))}
+      ${field('Planned Completion note', inp(B('programme.plannedNote'), gp.plannedNote, 'text', 'placeholder="e.g. As per Programme 14"'))}
+      ${field('Anticipated Completion (optional)', inp(B('programme.anticipatedCompletion'), gp.anticipatedCompletion, 'date'))}
+      ${field('Anticipated Completion note', inp(B('programme.anticipatedNote'), gp.anticipatedNote))}
+      ${field('Measure programme weeks from', sel(B('programme.measureFrom'), gp.measureFrom, [['start', 'Starting Date'], ['access', 'Access Date']]))}
+    </div></div>`;
+    const histHtml = hist.length ? `<div class="panel"><h2>Programmes used</h2><div class="tablewrap"><table class="data"><thead><tr><th>Programme</th><th>Data date</th><th>Planned Completion</th><th>Completion Date</th><th>Added</th></tr></thead><tbody>
+      ${hist.map(h => `<tr><td>${esc(h.name)}</td><td>${fd(h.dataDate)}</td><td>${fd(h.plannedCompletion)}</td><td>${h.completionDate ? fd(h.completionDate) : '<span class="muted">–</span>'}</td><td>${fd(h.added)}</td></tr>`).join('')}
+      </tbody></table></div></div>` : '';
+    return `<div class="pagehead"><h1>Programme</h1><span class="sub">${gp.plannedCompletion ? `Planned Completion ${fd(gp.plannedCompletion)}${gp.completionDate ? ` · Completion Date ${fd(gp.completionDate)}` : ''}` : 'Drop the latest programme to set planned Completion'}</span></div>${top}${dates}${histHtml}`;
+  }
+  function bindProgramme() {
+    const zone = document.getElementById('progZone'), file = document.getElementById('progFile');
+    if (zone) {
+      zone.addEventListener('dragover', e => { e.preventDefault(); zone.classList.add('over'); });
+      zone.addEventListener('dragleave', () => zone.classList.remove('over'));
+      zone.addEventListener('drop', e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) readProgramme(f); });
+    }
+    if (file) file.addEventListener('change', () => file.files[0] && readProgramme(file.files[0]));
+  }
+  async function readProgramme(file) {
+    if (!HOST || !HOST.programmeDates) return toast('Open the cost report from the project in NEC Programme Review to read a programme.');
+    S.prog = { busy: `Reading ${file.name}…` }; render();
+    try {
+      const r = await HOST.programmeDates(file, msg => { S.prog.busy = msg; render(); });
+      if (!r.plannedCompletion) throw new Error("No planned Completion could be found in this programme.");
+      S.prog = { result: r };
+    } catch (e) { S.prog = {}; toast(e.message); }
+    render();
+  }
+  function applyProgramme() {
+    const r = S.prog?.result, gp = S.p.programme;
+    if (!r) return;
+    const cd = document.getElementById('progCd');
+    gp.plannedCompletion = r.plannedCompletion;
+    gp.plannedNote = `As per ${r.name}`;
+    if (r.completionDate && cd && cd.checked) gp.completionDate = r.completionDate;
+    if (!gp.startDate && r.start) gp.startDate = r.start;
+    gp.history = (gp.history || []).concat({ name: r.name, dataDate: r.dataDate, plannedCompletion: r.plannedCompletion, completionDate: r.completionDate || null, added: U.today() });
+    S.prog = {};
+    touch(); render();
+    toast('Programme dates updated. The report uses them from now on.');
   }
 
   function vPayments() {
@@ -535,7 +602,7 @@
   const SECTION_LABELS = [
     ['ceQuotePosition', 'Implemented CE quotation position'], ['execEw', 'Exec summary: early warnings'], ['execTime', 'Exec summary: time'],
     ['execPayment', 'Exec summary: payment'], ['execCashflow', 'Exec summary: cashflow'], ['execExclusions', 'Exec summary: exclusions'],
-    ['overviewEw', 'Overview: early warnings'], ['movement', 'Movement in cost'], ['anticipatedChange', 'Anticipated change'],
+    ['overviewEw', 'Overview: early warnings'], ['movementTable', 'Movement in cost (table)'], ['anticipatedChange', 'Anticipated change'],
     ['cashflow', 'Cashflow'], ['costProfile', 'Cost profile'], ['ceRegister', 'Appendix: CE register'], ['ewRegister', 'Appendix: EW register'], ['pence', 'Show pence']
   ];
 
@@ -594,7 +661,7 @@
       <div class="rep-layout">${left}<div class="rep-editor">${editor}${preview}</div></div>`;
   }
 
-  const VIEWS = { dashboard: vDashboard, setup: vSetup, ces: vCes, ews: vEws, payments: vPayments, cashflow: vCashflow, costs: vCosts, reports: vReports };
+  const VIEWS = { dashboard: vDashboard, setup: vSetup, ces: vCes, ews: vEws, programme: vProgramme, payments: vPayments, cashflow: vCashflow, costs: vCosts, reports: vReports };
 
   // ---------------- report preview ----------------
   let pvTimer;
@@ -700,6 +767,8 @@ You can edit any month afterwards.`)) return;
     'opening-report': () => openingModal(),
     'upload-reports': () => uploadReportsModal(),
     'upload-certs': () => uploadCertsModal(),
+    'prog-apply': () => applyProgramme(),
+    'prog-cancel': () => { S.prog = {}; render(); },
     'issue-report': () => {
       const r = curReport();
       if (!confirm(`Issue Cost Report No ${r.no} dated ${fmt.dMed(r.date)}?\n\nThis freezes its figures. The next report will show movement from this one.`)) return;

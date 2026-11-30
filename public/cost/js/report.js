@@ -146,7 +146,7 @@
         <tr class="${t.ceImplSaving >= 0 ? 'good' : 'bad'}"><td><b>CE saving %</b></td><td class="num"><b>${fmt.pct(t.ceImplSavingPct)}</b></td></tr></table>`;
     }
     h += `<h3>Movement Since Last Report</h3>${lines(T('movement'))}`;
-    if (S.execEw) h += `<h3>Early Warnings</h3>${lines(T('ew'))}`;
+    if (S.execEw) h += `<h3>Early warnings notified in the period</h3>${lines(T('ew'))}`;
     if (S.execTime) h += `<h3>Time</h3>${lines(T('time'))}`;
     if (S.execPayment) h += `<h3>Payment</h3>${lines(T('payment'))}`;
     if (S.execCashflow) h += `<h3>Cashflow</h3>${lines(T('cashflow'))}`;
@@ -158,9 +158,10 @@
   function overview(ctx, T) {
     const { p, t, prog, pay, st, S, opt } = ctx;
     const gp = p.programme || {};
-    const row = (a, b, note = '') => `<tr><td>${a}</td><td>${b}</td><td class="note">${note}</td></tr>`;
+    // A value with no note runs on into the note column, as in the issued reports.
+    const row = (a, b, note = '') => (note ? `<tr><td>${a}</td><td>${b}</td><td class="note">${note}</td></tr>` : `<tr><td>${a}</td><td colspan="2">${b}</td></tr>`);
     const L = n => fmt.money(n, { pound: true, zero: '£ 0' }).replace('£', '£ ');
-    let h = `<div class="box"><div class="bar">Project Details</div><table class="ov">
+    let h = `<div class="box"><div class="bar">Project details</div><table class="ov">
       ${row('Client', esc(p.clientContact || p.client))}
       ${row(`${esc(p.edition)} Project Manager`, esc(p.pm))}
       ${row('Contractor', esc(p.contractor))}
@@ -173,12 +174,13 @@
     h += '</table>';
 
     if (S.overviewEw) {
-      h += `<div class="bar">Early Warnings</div><table class="ov">
+      h += `<div class="bar">Early warnings</div><table class="ov">
+        <tr><td></td><td><b><u>Early warnings</u></b></td><td></td></tr>
         ${row('Total EW notified to date', `${st.ewTotal} Nr`)}
         ${row('EW notified since last report', `${st.ewPeriod} Nr`)}
         ${row('Open EW', `${st.ewOpen} Nr`)}
-        ${row('Total EW closed / mitigated', `${st.ewClosed} Nr`)}
-        <tr><td></td><td colspan="2"><b><u>Mitigation</u></b>${lines(T('ewMitigation'))}</td></tr></table>`;
+        ${row('Total EW mitigated', `${st.ewClosed} Nr`)}
+        <tr class="gap"><td colspan="3"></td></tr><tr><td></td><td colspan="2"><b><u>Mitigation</u></b>${lines(T('ewMitigation'))}</td></tr></table>`;
     }
 
     h += `<div class="bar">Time</div><table class="ov">
@@ -191,7 +193,7 @@
       ${row('Current Completion Date', fmt.dLong(gp.completionDate))}
       ${gp.anticipatedCompletion ? row('Anticipated Completion Date', fmt.dLong(gp.anticipatedCompletion), esc(gp.anticipatedNote)) : ''}
       ${row('Revised Programme Duration', fmt.wks(prog.revised), 'Based on planned Completion.')}
-      ${row('Outturn Programme from Tender %', prog.outturnPct == null ? '-' : Math.round(prog.outturnPct * 100) + '%')}
+      ${row('Outturn Programme from Completion Date %', prog.outturnPct == null ? '-' : Math.round(prog.outturnPct * 100) + '%')}
       ${prog.delayDamages ? row('Potential delay damages (X7)', L(prog.delayDamages), `${prog.lateDays} days late on planned Completion.`) : ''}
       <tr class="gap"><td colspan="3"></td></tr>
       ${row('This Report', fmt.dLong(ctx.asAt))}
@@ -205,24 +207,23 @@
       ${row('Previous Valuation Number', pay.last ? esc(String(pay.last.no).padStart(2, '0')) : '-')}
       ${row('Previous Valuation Dated', fmt.dLong(pay.last?.certifiedDate || pay.last?.assessmentDate), pay.last && !pay.last.certifiedDate ? 'Assessment date.' : '')}
       <tr class="gap"><td colspan="3"></td></tr>
-      ${row(pwdd, pay.last ? fmt.money(pay.gross, { dp: 2, pound: true, zero: '£0.00' }) : '-')}
-      ${x16 || pay.retention ? row('Retention', fmt.money(pay.retention, { dp: 2, pound: true, zero: '£0.00' }), x16 ? `Retention (X16) at ${p.secondary.retentionPct ?? '-'}%.` : '') : ''}
-      ${x16 || pay.retention ? row('Nett Valuation to date', fmt.money(pay.net, { dp: 2, pound: true, zero: '£0.00' })) : ''}
+      ${row(pwdd, pay.last ? L(pay.gross) : '-')}
+      ${row('Retention', pay.last ? L(pay.retention || 0) : '-', x16 ? `Retention (X16) at ${p.secondary.retentionPct ?? '-'}%.` : pay.retention ? '' : 'No retention applied.')}
+      ${row('Nett Valuation to date', pay.last ? L(pay.net) : '-')}
       <tr class="gap"><td colspan="3"></td></tr>
       ${row('Next Assessment Date', fmt.dLong(pay.next))}
       ${row('Next Payment Certificate Due', fmt.dLong(pay.certDue))}
     </table>`;
 
-    h += `<div class="bar">Compensation Events</div><table class="ov">
-      <tr><td></td><td><b><u>Number</u></b></td><td><b><u>Value (£)</u></b></td></tr>
-      ${row('Total notified to date', `${st.ceTotal} Nr`, L(t.ce))}
+    h += `<div class="bar">Compensation events</div><table class="ov">
+      <tr><td></td><td><b><u>Compensation events</u></b></td><td class="v"><b><u>Value (£)</u></b></td></tr>
+      <tr><td>Total number of CE's</td><td>${st.ceTotal} Nr</td><td>${L(t.ce)}</td></tr>
       ${row('Notified since previous report', `${st.cePeriod} Nr`)}
-      ${row("Implemented CE's to date", `${st.ceImpl} Nr`, L(t.ceImplemented))}
+      <tr><td>Implemented CE's to date</td><td>${st.ceImpl} Nr</td><td>${L(t.ceImplemented)}</td></tr>
       ${row("Implemented CE's since previous report", `${st.ceImplPeriod} Nr`)}
-      ${row('Awaiting quotation / quoted', `${st.ceAwaitingQuote} / ${st.ceQuoted} Nr`, L(t.ceBudget))}
-      ${row('Not accepted or withdrawn', `${st.ceDead} Nr`)}
     </table></div>`;
-    return h;
+    // Same column widths in every block.
+    return h.replace(/<table class="ov">/g, '<table class="ov"><colgroup><col style="width:38%"><col style="width:31%"><col style="width:31%"></colgroup>');
   }
 
   function movementSection(ctx) {
@@ -373,7 +374,7 @@
 
     add('Executive Summary', execSummary(ctx, T));
     add('Project Overview', overview(ctx, T));
-    if (S.movement) add('Movement In Cost Since Last Report', movementSection(ctx));
+    if (S.movementTable) add('Movement In Cost Since Last Report', movementSection(ctx));
     if (S.anticipatedChange) add('Anticipated Change', acTable(ctx));
     if (fam === 'cost' || fam === 'management') add(fam === 'management' ? 'Subcontract Packages and Defined Cost' : 'Defined Cost Forecast', costLinesTable(ctx));
     if (S.cashflow) for (const pg of cashflowPages(ctx)) add(pg.title, pg.body);
@@ -398,7 +399,7 @@
     probe.remove();
     const H = r => r.getBoundingClientRect().height;
     const contentTop = sec => sec.getBoundingClientRect().top + parseFloat(getComputedStyle(sec).paddingTop);
-    const pageHeight = sec => ((sec.classList.contains('landscape') ? 189.8 : 273) - 3) * mm; // with a little in hand
+    const pageHeight = sec => ((sec.classList.contains('landscape') ? 189.8 : 277) - 3) * mm; // with a little in hand
     const continued = (sec, upTo) => {
       const page = document.createElement('section');
       page.className = sec.className;

@@ -27,7 +27,7 @@
     execTime: true, execPayment: true, execEw: true, execCashflow: true, execExclusions: true,
     ceQuotePosition: true,
     overviewEw: true,
-    movement: true,
+    movementTable: false,
     anticipatedChange: true,
     cashflow: true,
     costProfile: true,
@@ -35,10 +35,17 @@
     ewRegister: false
   };
 
+  // Wording as in the issued reports.
   const DEFAULT_TEXT = {
-    exclusions: 'This cost report relates solely to construction cost.\nPlease note, no risk allowance has been made within this report and cost is reported against the tendered total of the Prices only.\nThe anticipated total of the Prices will increase as further compensation events are notified on the scheme.\nPlease note all costs stated are exclusive of Value Added Tax (VAT).',
-    cashflow: 'The cashflow forecast has been reasonably forecast at this stage.',
+    exclusions: 'This cost report relates solely to construction cost.\nPlease note, no risk allowance has been made within this report and reports cost against the tendered total of the Prices only.\nThe anticipated total of the Prices will increase as further CE\'s get notified on the scheme.\nPlease note all costs stated are exclusive of Value Added Tax (VAT).',
+    cashflow: '',
     ewMitigation: 'All early warnings notified to date have been discussed and weekly meetings are in place to discuss outstanding early warnings.'
+  };
+
+  // Earlier standard wording, replaced by the issued wording when a project is opened.
+  const OLD_TEXT = {
+    exclusions: 'This cost report relates solely to construction cost.\nPlease note, no risk allowance has been made within this report and cost is reported against the tendered total of the Prices only.\nThe anticipated total of the Prices will increase as further compensation events are notified on the scheme.\nPlease note all costs stated are exclusive of Value Added Tax (VAT).',
+    cashflow: 'The cashflow forecast has been reasonably forecast at this stage.'
   };
 
   function newProject(name) {
@@ -550,7 +557,7 @@
         : `The ${label} has ${d > 0 ? 'increased' : 'decreased'} by ${L(d)} in the period${parts.length ? ` due to ${U.joinAnd(parts)}` : ''}.`;
     }
 
-    out.ew = `${st.ewPeriod} early warning${st.ewPeriod === 1 ? ' was' : 's were'} notified in the period. ${st.ewOpen} of the ${st.ewTotal} early warnings notified to date remain open.\nPlease refer to the 'Project Overview' section of this report for the status of early warnings.`;
+    out.ew = "Please refer to the 'Project Overview' section of this report for a brief narrative on the status of early warnings in the period.";
 
     const t1 = [];
     if (gp.startDate) t1.push(`The Starting Date is ${U.fmt.dShort(gp.startDate)}.`);
@@ -567,7 +574,11 @@
     if (pay.next) t2.push(`The next assessment date is the ${U.fmt.dOrd(pay.next)}.`);
     out.payment = t2.join('\n') || 'No valuations have been recorded yet.';
 
-    out.cashflow = p.text?.cashflow ?? DEFAULT_TEXT.cashflow;
+    // Cashflow: says how many construction years it is split across, as the issued reports do.
+    const cfRows = cashflow(p, ctx.asAt);
+    const years = p.cashflow?.split === 'yearly' || (p.cashflow?.split !== 'single' && cfRows.length > 30) ? Math.ceil(cfRows.length / 12) : 1;
+    const N = ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight'];
+    out.cashflow = p.text?.cashflow || (years > 1 ? `Cashflow forecast has been split across ${N[years] || years} construction years and has been reasonably forecast at this stage.` : 'The cashflow forecast has been reasonably forecast at this stage.');
     out.exclusions = p.text?.exclusions ?? DEFAULT_TEXT.exclusions;
     out.ewMitigation = p.text?.ewMitigation ?? DEFAULT_TEXT.ewMitigation;
     out.ceNote = '';
@@ -576,7 +587,7 @@
   }
 
   g.NEC = {
-    OPTIONS, FAMILY_NOTES, CE_STATUSES, AC_STATUSES, DEAD, DEFAULT_SECTIONS, DEFAULT_TEXT,
+    OPTIONS, FAMILY_NOTES, CE_STATUSES, AC_STATUSES, DEAD, DEFAULT_SECTIONS, DEFAULT_TEXT, OLD_TEXT,
     newProject, guessCeStatus, guessEwStatus, ceForecast, ceCostStatus, ceSavingPct, netOf,
     view, shareCalc, totals, programme, payment, cashflow, autoForecast, ewStatus, sCurveCashflow, sCurveShares, syncActuals, summary, prevReport,
     movement, stats, reportContext, autoText

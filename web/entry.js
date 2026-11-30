@@ -13,6 +13,7 @@ const { costSeed } = require('../src/costseed');
 const { analyseCeDocs } = require('../src/cedocs');
 const { scanRecords, buildAtDividingDate, recordsEffect } = require('../src/progress');
 const { toMspXml } = require('../src/export/mspdi');
+const { programmeDates } = require('../src/progdates');
 
 const VERSION = '1.2.0-web';
 
@@ -195,6 +196,11 @@ async function request(method, url, body) {
     await del('files', `cost-${id}`);
     await del('projects', id);
     return { ok: true };
+  }
+  // The cost report's Programme tab: read a programme just for its dates (nothing is kept).
+  if (b === 'programme-dates' && method === 'POST') {
+    const name = q.get('name') || body.name || 'programme';
+    return programmeDates(readProgramme(name, new Uint8Array(await body.arrayBuffer())), displayName(name));
   }
   if (b === 'files' && method === 'POST') {
     const name = q.get('name') || body.name || 'file';

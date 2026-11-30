@@ -17,7 +17,8 @@ function parseDate(raw) {
   const s = String(raw).replace(/^(mon|tue|wed|thu|fri|sat|sun)\w*\s+/i, '').trim();
   let m;
   if ((m = s.match(/(\d{1,2})[-\s]([A-Za-z]{3,9})[-\s,']*(\d{2,4})/))) { const mo = MON[m[2].slice(0, 3).toLowerCase()]; return mo ? iso(+m[3], mo, +m[1]) : null; }
-  if ((m = s.match(/(\d{1,2})[/.](\d{1,2})[/.](\d{2,4})/))) return iso(+m[3], +m[2], +m[1]);
+  // Day first, as UK programmes print them: 18/10/28, 18.10.2028, 18-10-28.
+  if ((m = s.match(/(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})(?!\d)/))) return iso(+m[3], +m[2], +m[1]);
   if ((m = s.match(/(\d{4})-(\d{2})-(\d{2})/))) return iso(+m[1], +m[2], +m[3]);
   if ((m = s.match(/([A-Za-z]{3,9})\s+(\d{1,2}),?\s+'?(\d{2,4})/))) { const mo = MON[m[1].slice(0, 3).toLowerCase()]; return mo ? iso(+m[3], mo, +m[2]) : null; }
   return null;
@@ -35,7 +36,7 @@ function parseDays(raw) {
 }
 
 const COLS = [
-  ['pct', /%|complete/i],
+  ['pct', /%|^(physical\s+)?complete$|percent/i],
   ['id', /^(activity\s*)?id$|activity id|task id|^id\b|unique id|^ref/i],
   ['remDur', /remaining/i],
   ['origDur', /original|duration|dur\b|planned dur/i],

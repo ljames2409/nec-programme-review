@@ -15,6 +15,8 @@ const { costSeed } = require('./costseed');
 const { analyseCeDocs } = require('./cedocs');
 const { scanRecords, buildAtDividingDate, recordsEffect } = require('./progress');
 const { toMspXml } = require('./export/mspdi');
+const { programmeDates } = require('./progdates');
+const os = require('os');
 
 const VERSION = '1.0.0';
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
@@ -162,6 +164,17 @@ async function api(req, res, parts, query) {
   }
   if (!b && req.method === 'DELETE') { store.deleteProject(id); return send(res, 200, { ok: true }); }
 
+  // The cost report's Programme tab: read a programme just for its dates (nothing is kept).
+  if (b === 'programme-dates' && req.method === 'POST') {
+    const name = String(query.get('name') || 'programme');
+    const tmp = path.join(os.tmpdir(), `progdates-${Date.now()}-${path.basename(name).replace(/[^\w.-]+/g, '_')}`);
+    fs.writeFileSync(tmp, await body(req));
+    try {
+      const r = await readProgramme(tmp, name);
+      return send(res, 200, programmeDates(r.programme, displayName(name)));
+    } catch (e) { return send(res, 400, { error: e.message }); }
+    finally { try { fs.unlinkSync(tmp); } catch { /* ignore */ } }
+  }
   if (b === 'files' && req.method === 'POST') {
     const name = String(query.get('name') || 'file');
     const kind = String(query.get('kind') || 'upload'); // 'accepted' | 'upload'
