@@ -33,11 +33,11 @@
         { k: 'ref', label: 'EW ref', req: true, re: REF_RE },
         // A reply (or closed) date means the early warning has been dealt with. "Reply due" is a deadline, not a reply.
         { k: 'replyDate', label: 'Reply / closed date', type: 'date', re: /repl(y|ied)|respon\w*\s*(date|on)|date\s*(of\s*)?(reply|response)|closed\s*(on|date)|date\s*closed|resolved\s*(on|date)/i, not: /due|required|requested|deadline|by\s*date|target/i },
-        { k: 'date', label: 'Date notified', type: 'date', re: /date|raised|created|notified\s*on/i, not: /repl(y|ied)|respon|closed|resolved|due|deadline|target/i },
+        { k: 'date', label: 'Date notified', type: 'date', re: /^communicated$|date|raised|created|notified\s*on/i, not: /repl(y|ied)|respon|closed|resolved|due|deadline|target/i },
         { k: 'raisedBy', label: 'Raised by', re: /notified\s*by|raised\s*by|originator|^from$|author|created\s*by/i },
         { k: 'status', label: 'Status', re: /status|stage|state|open/i },
         { k: 'description', label: 'Description / title', re: /title|description|subject|summary|^name$|risk/i },
-        { k: 'mitigation', label: 'Mitigation / actions', re: /mitigat|action|comment|notes?|response/i, not: /date|due|\bon$/i }
+        { k: 'mitigation', label: 'Mitigation / actions', re: /mitigat|action|comment|notes?|response|repl(y|ied)\s*(desc|text|detail|comment)/i, not: /date|due|\bon$/i }
       ]
     },
     valuations: {
@@ -243,16 +243,21 @@
   }
 
   // Read an exported file: .xlsx / .xlsm, or .csv / .txt.
+  function decodeText(buf) {
+    try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { return new TextDecoder('windows-1252').decode(buf); }
+  }
+
   async function parseFile(file, type) {
     const name = file.name.toLowerCase();
     if (/\.(xlsx|xlsm)$/.test(name)) return bestTable(type, await readXlsx(await file.arrayBuffer()));
     if (/\.xls$/.test(name)) throw new Error('This is an old-style .xls file. Open it in Excel and "Save As" .xlsx (or .csv), then import that.');
-    return bestTable(type, tablesFromText(await file.text()));
+    return bestTable(type, tablesFromText(decodeText(await file.arrayBuffer())));
   }
 
   function guessMap(type, headers, saved) {
     const fits = saved && Object.values(saved).every(h => !h || headers.includes(h));
     const map = fits ? { ...saved } : {};
+    for (const fd of TYPES[type].fields) if (map[fd.k] && fd.not && fd.not.test(map[fd.k])) delete map[fd.k];
     const used = new Set(Object.values(map).filter(Boolean));
     for (const f of TYPES[type].fields) {
       if (f.k in map) continue;
@@ -263,7 +268,8 @@
   }
 
   function convert(f, raw) {
-    if (raw == null || clean(raw) === '') return null;
+    // CEMAR shows "Content unavailable" where it hides the text: treat it as blank.
+    if (raw == null || clean(raw) === '' || /^content unavailable$/i.test(clean(raw))) return null;
     if (f.type === 'money') return U.num(raw);
     if (f.type === 'date') return U.date(raw);
     if (f.type === 'month') return U.month(raw);
