@@ -13,17 +13,21 @@
   }
   function chart(rows, labels, opts = {}) {
     const W = opts.w || 1000, H = opts.h || 430;
-    const series = [
+    const series = opts.series || [
       { key: 'budgetCum', label: labels.budget, cls: 'c-budget', area: true },
       { key: 'forecastCum', label: labels.forecast, cls: 'c-forecast' },
       { key: 'actualCum', label: labels.actual, cls: 'c-actual' }
     ];
+    // Legend rows (wrapped to the chart's width).
+    const legend = [];
+    { let x = 0, row = 0; for (const se of series) { const w = 46 + se.label.length * 7.2; if (x && x + w > W - 120) { row++; x = 0; } legend.push({ se, x, row }); x += w; } }
+    const legendRows = Math.max(1, ...legend.map(l => l.row + 1));
     const vals = rows.flatMap(r => series.map(s => r[s.key]).filter(v => v != null));
     const max = Math.max(1, ...vals);
     const step = niceStep(max);
     const top = Math.ceil(max / step) * step;
     // Room on the left for the longest axis figure and the axis title beside it.
-    const m = { l: Math.max(92, 36 + Math.round(top).toLocaleString('en-GB').length * 7), r: 18, t: 46, b: 64 };
+    const m = { l: Math.max(92, 36 + Math.round(top).toLocaleString('en-GB').length * 7), r: 18, t: 26 + legendRows * 20, b: 64 };
     const iw = W - m.l - m.r, ih = H - m.t - m.b;
     const n = rows.length;
     const x = i => m.l + (n <= 1 ? iw / 2 : (i * iw) / (n - 1));
@@ -45,13 +49,12 @@
       else s += `<path class="${se.cls}" d="${d}" fill="none"/>`;
     }
     // legend
-    let lx = m.l + 10;
-    for (const se of series) {
+    for (const { se, x, row } of legend) {
+      const lx = m.l + 10 + x, ly = row * 20;
       s += se.area
-        ? `<rect class="${se.cls}-area" x="${lx}" y="12" width="26" height="12"/>`
-        : `<line class="${se.cls}" x1="${lx}" x2="${lx + 26}" y1="18" y2="18"/>`;
-      s += `<text class="lg" x="${lx + 32}" y="22">${esc(se.label)}</text>`;
-      lx += 46 + se.label.length * 7.2;
+        ? `<rect class="${se.cls}-area" x="${lx}" y="${12 + ly}" width="26" height="12"/>`
+        : `<line class="${se.cls}" x1="${lx}" x2="${lx + 26}" y1="${18 + ly}" y2="${18 + ly}"/>`;
+      s += `<text class="lg" x="${lx + 32}" y="${22 + ly}">${esc(se.label)}</text>`;
     }
     return s + '</svg>';
   }
@@ -285,6 +288,8 @@
     else chunks.push(rows);
     const lb = cashflowLabels(ctx);
     ctx = Object.assign({}, ctx, { S: Object.assign({}, ctx.S, { pence: false }) }); // cashflow always in whole pounds
+    const schemes = NEC.schemesOf(ctx.p);
+    if (schemes.length) return schemePages(ctx, chunks, split, lb, schemes);
     return chunks.map((chunk, ci) => {
       let b = 0, f = 0;
       const startA = ci > 0 && split ? (chunks[ci - 1].slice().reverse().find(r => r.actualCum != null)?.actualCum ?? null) : 0;
@@ -308,6 +313,63 @@
       return {
         title: split ? `Cashflow Forecast - Construction Year ${ci + 1}` : 'Cashflow Forecast',
         body: table + `<div class="chartwrap">${chart(chartRows, lb)}<div class="ax-x">Valuation Due Date</div></div>` + disclaimer
+      };
+    });
+  }
+
+  // The cashflow split by scheme, as the issued reports show it: Budget | forecast and actual for the main scheme |
+  // forecast and actual for each further scheme. The main scheme is the total less the others.
+  function schemePages(ctx, chunks, split, lb, schemes) {
+    const [main, ...extra] = schemes;
+    const disclaimer = '<div class="disc"><b>This cashflow is for indicative purposes only</b><br>The anticipated total of the Prices will be subject to change throughout the project<br>Programme timescales may be subject to change</div>';
+    let aStart = 0;
+    const sStart = Object.fromEntries(extra.map(x => [x, 0]));
+    return chunks.map((chunk, ci) => {
+      let b = 0, fm = 0, am = 0;
+      const fs = Object.fromEntries(extra.map(x => [x, 0])), as = Object.fromEntries(extra.map(x => [x, 0]));
+      let anyActual = false;
+      const rows = chunk.map(r => {
+        const sumF = U.sum(extra, x => r.sf[x] || 0), sumA = U.sum(extra, x => r.sa[x] || 0);
+        const fMain = r.forecast == null ? null : r.forecast - sumF;
+        const aMain = r.actual == null ? null : r.actual - sumA;
+        b += r.budget || 0;
+        if (fMain != null) fm += fMain;
+        if (aMain != null) { am += aMain; anyActual = true; }
+        const o = { r, fMain, aMain, budgetCum: b, fMainCum: r.forecast == null && !fm ? null : fm, aMainCum: r.actual == null ? null : am, s: {} };
+        for (const x of extra) {
+          if (r.sf[x] != null) fs[x] += r.sf[x];
+          if (r.sa[x] != null) as[x] += r.sa[x];
+          o.s[x] = { f: r.sf[x], fCum: r.sf[x] == null && !fs[x] ? null : fs[x], a: r.actual == null ? null : r.sa[x] || 0, aCum: r.actual == null ? null : as[x] };
+        }
+        return o;
+      });
+      void aStart; void sStart;
+      const pair = (v, cum) => mcell(v, ctx) + mcell(cum, ctx);
+      const body = rows.map(o => `<tr><td class="c">${String(o.r.no).padStart(2, '0')}</td><td class="c">${fmt.mon(o.r.month)}</td><td class="c">${fmt.mon(o.r.payMonth)}</td>
+        ${pair(o.r.budget, o.budgetCum)}${pair(o.fMain, o.fMainCum)}${o.r.actual == null ? '<td></td><td></td>' : pair(o.aMain, o.aMainCum)}
+        ${extra.map(x => pair(o.s[x].f, o.s[x].fCum) + (o.r.actual == null ? '<td></td><td></td>' : pair(o.s[x].a, o.s[x].aCum))).join('')}</tr>`).join('');
+      const head = [`${lb.forecast} ${main}`, `${lb.actual} ${main}`, ...extra.flatMap(x => [`${lb.forecast} ${x}`, `${lb.actual} ${x}`])];
+      const lastA = rows.slice().reverse().find(o => o.r.actual != null);
+      const table = `<table class="grid cf"><thead>
+        <tr><th rowspan="2" class="c">Valuation Number</th><th rowspan="2" class="c">Due Date</th><th rowspan="2" class="c">Payment Date</th><th colspan="2" class="c">${lb.budget}</th>${head.map((h, i) => `<th colspan="2" class="c${i >= 2 ? ' sch2' : ''}">${esc(h)}</th>`).join('')}</tr>
+        <tr>${'<th class="num">Monthly</th><th class="num">Cumulative</th>'.repeat(1 + head.length)}</tr></thead>
+        <tbody>${body}</tbody>
+        <tfoot><tr class="tot"><td><b>Total</b></td><td></td><td></td>${mcell(b, ctx, 'b')}<td></td>${mcell(fm, ctx, 'b')}<td></td>${mcell(anyActual ? am : null, ctx, 'b')}<td></td>${extra.map(x => mcell(fs[x], ctx, 'b') + '<td></td>' + mcell(anyActual ? as[x] : null, ctx, 'b') + '<td></td>').join('')}</tr></tfoot></table>`;
+      void lastA;
+      const series = [
+        { key: 'budgetCum', label: lb.budget, cls: 'c-budget', area: true },
+        { key: 'fMainCum', label: `${lb.forecast} ${main}`, cls: 'c-forecast' },
+        { key: 'aMainCum', label: `${lb.actual} ${main}`, cls: 'c-actual' },
+        ...extra.flatMap((x, i) => [{ key: `f${i}`, label: `${lb.forecast} ${x}`, cls: 'c-forecast2' }, { key: `a${i}`, label: `${lb.actual} ${x}`, cls: 'c-actual2' }])
+      ];
+      const chartRows = rows.map(o => {
+        const c = { month: o.r.month, budgetCum: o.budgetCum, fMainCum: o.fMainCum, aMainCum: o.aMainCum };
+        extra.forEach((x, i) => { c[`f${i}`] = o.s[x].fCum; c[`a${i}`] = o.s[x].aCum; });
+        return c;
+      });
+      return {
+        title: split ? `Cashflow Forecast - Construction Year ${ci + 1}` : 'Cashflow Forecast',
+        body: table + `<div class="chartwrap">${chart(chartRows, lb, { series })}<div class="ax-x">Valuation Due Date</div></div>` + disclaimer
       };
     });
   }

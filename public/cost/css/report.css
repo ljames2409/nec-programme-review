@@ -134,6 +134,10 @@
 .report svg .c-budget-area { fill: var(--rb); stroke: none; }
 .report svg .c-forecast { stroke: #0b5d91; stroke-width: 3; fill: none; }
 .report svg .c-actual { stroke: var(--rgood); stroke-width: 3.5; fill: none; }
+.report svg .c-forecast2 { stroke: #14213d; stroke-width: 3; fill: none; }
+.report svg .c-actual2 { stroke: #7a4fc4; stroke-width: 3; fill: none; stroke-dasharray: 7 4; }
+.report table.cf th.sch2 { background: #0b3a66; }
+.report table.cf { font-size: 7pt; }
 .report .disc { font-size: 7.5pt; border: 1px solid var(--rline); border-top: none; padding: 1.5mm 2mm; }
 
 /* CE register appendix (landscape) */

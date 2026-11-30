@@ -70,6 +70,94 @@
     return [...rows.values()].sort((a, b) => (a.month < b.month ? -1 : 1));
   }
 
+  // The cashflow split by scheme ("Final Account Forecast DFR", "Actual Payments DFR"): each further scheme's monthly
+  // forecast, and its actual payments as a running total by month.
+  function schemeSplit(tables) {
+    const cols = [], forecast = {}, monthly = {};
+    let mainName = null;
+    const extras = new Set();
+    for (const t of tables) {
+      const hi = t.findIndex(r => r.some(c => /due date/i.test(c)) && r.some(c => /budget forecast/i.test(c)));
+      if (hi < 0) continue;
+      const h = t[hi].map(c => String(c || '').trim());
+      const iDue = h.findIndex(c => /due date/i.test(c));
+      const here = [];
+      h.forEach((c, i) => {
+        const m = c.match(/^(final account forecast|actual payments)\s*(.*)$/i);
+        if (!m) return;
+        const name = m[2].trim();
+        if (/^main/i.test(name)) mainName = name;
+        if (name && !/^main/i.test(name)) { extras.add(name); here.push({ i, name, kind: /^final/i.test(m[1]) ? 'f' : 'a' }); }
+      });
+      for (const r of t.slice(hi + 2)) {
+        const d = U.date(r[iDue]);
+        if (!d) continue;
+        const month = d.slice(0, 7);
+        for (const c of here) {
+          const v = num(r[c.i]);
+          if (v == null) continue;
+          const o = c.kind === 'f' ? forecast : monthly;
+          o[month] = o[month] || {};
+          o[month][c.name] = (o[month][c.name] || 0) + v;
+        }
+      }
+      cols.push(...here);
+    }
+    const names = [...extras];
+    if (!names.length) return null;
+    // Actual payments to date, per scheme, month by month.
+    const actualCum = {}, run = Object.fromEntries(names.map(n => [n, 0]));
+    for (const m of Object.keys(monthly).sort()) {
+      for (const n of names) if (monthly[m][n] != null) run[n] += monthly[m][n];
+      actualCum[m] = { ...run };
+    }
+    return { schemes: [mainName || 'Main Scheme', ...names], forecast, actualCum };
+  }
+  // Put a split onto a project: the schemes, each further scheme's forecast by month and its payments on each valuation.
+  function applySplit(p, sp) {
+    p.cashflow.schemesText = sp.schemes.join(', ');
+    const extra = sp.schemes.slice(1);
+    for (const [m, o] of Object.entries(sp.forecast)) {
+      let r = p.cashflow.rows.find(x => x.month === m);
+      if (!r) { r = { id: U.uid(), month: m, budget: 0, forecast: null }; p.cashflow.rows.push(r); }
+      r.sf = { ...(r.sf || {}) };
+      for (const x of extra) if (o[x] != null) r.sf[x] = Math.round(o[x] * 100) / 100;
+    }
+    p.cashflow.rows.sort((a, b) => (a.month < b.month ? -1 : 1));
+    p.cashflow.splitActuals = { ...(p.cashflow.splitActuals || {}), ...sp.actualCum };
+    let n = 0;
+    for (const v of p.valuations) {
+      const c = v.assessmentDate && sp.actualCum[v.assessmentDate.slice(0, 7)];
+      if (!c) continue;
+      v.split = { ...(v.split || {}) };
+      for (const x of extra) if (c[x] != null) v.split[x] = Math.round(c[x] * 100) / 100;
+      n++;
+    }
+    return n;
+  }
+
+  // Actual payments by valuation from the cashflow sheets (all schemes together): number, due date, total to date.
+  function actualsFromCashflow(tables) {
+    const byNo = new Map();
+    for (const t of tables) {
+      const hi = t.findIndex(r => r.some(c => /due date/i.test(c)) && r.some(c => /budget forecast/i.test(c)));
+      if (hi < 0) continue;
+      const h = t[hi].map(c => String(c || '').trim());
+      const iNo = h.findIndex(c => /valuation number/i.test(c)), iDue = h.findIndex(c => /due date/i.test(c));
+      const iAct = h.map((c, i) => (/^actual payments/i.test(c) ? i : -1)).filter(i => i >= 0);
+      if (!iAct.length) continue;
+      for (const r of t.slice(hi + 2)) {
+        const no = num(r[iNo]), d = U.date(r[iDue]);
+        if (no == null || !d) continue;
+        const cells = iAct.map(i => r[i]).filter(v => v !== '' && v != null);
+        if (!cells.some(v => Math.abs(num(v) || 0) > 0.005)) continue; // future months carry blanks or zeros
+        byNo.set(no, { no, date: d, period: U.sum(cells, v => num(v) || 0) });
+      }
+    }
+    let cum = 0;
+    return [...byNo.values()].sort((a, b) => a.no - b.no).map(a => ({ ...a, cum: Math.round((cum += a.period) * 100) / 100 }));
+  }
+
   // One workbook -> the project position at that report.
   async function readWorkbook(buf, name, base) {
     const tables = await Importer.readXlsx(buf);
@@ -91,6 +179,7 @@
     } else warnings.push('No CE register found.');
     p.valuations = valuations(tables);
     p.cashflow.rows = cashflow(tables);
+    const sp = schemeSplit(tables);
     // Contract details and dates (only fill what's blank on the project, except the figures that change).
     const tendered = num(labelled(tables, /^tendered total of the prices$/i));
     if (tendered != null) p.contract.tenderedTotal = tendered;
@@ -122,6 +211,12 @@
       const ret = num(labelled(tables, /^retention$/i)) || 0;
       p.valuations.push({ id: U.uid(), no: lastNo, assessmentDate: d(/^previous valuation dated$/i), certifiedDate: null, gross: lastGross, retention: ret, net: num(labelled(tables, /^nett? valuation to date$/i)) ?? lastGross - ret });
     }
+    for (const a of actualsFromCashflow(tables)) {
+      if (a.cum <= 0 || p.valuations.some(v => v.no === a.no)) continue;
+      p.valuations.push({ id: U.uid(), no: a.no, assessmentDate: a.date, certifiedDate: null, gross: a.cum, retention: 0, net: a.cum, notes: 'From the cashflow sheet of the report' });
+    }
+    p.valuations.sort((a, b) => a.no - b.no);
+    if (sp) applySplit(p, sp);
     const summary = NEC.summary(p, date);
     // The issued report used its own "Current Forecast" column. Where that differs from what the register now gives
     // (a spreadsheet slip), keep the figures as issued so the next report's movement follows on from them.
@@ -140,5 +235,8 @@
     return { no, date, name, data: p, summary, stated: { ...stated, ceValue: statedCeValue }, ewCounts, warnings, slips };
   }
 
-  g.History = { readWorkbook };
+  // Only the scheme split, from a report workbook (nothing else on the project changes).
+  async function readSplit(buf) { return schemeSplit(await Importer.readXlsx(buf)); }
+
+  g.History = { readWorkbook, readSplit, applySplit };
 })(window);

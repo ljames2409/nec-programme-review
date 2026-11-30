@@ -515,6 +515,7 @@
 
   function vPayments() {
     const p = S.p, t = NEC.totals(p, U.today()), pay = NEC.payment(p, U.today());
+    const extra = NEC.schemesOf(p).slice(1);
     const label = t.family === 'priced' ? 'Gross valuation to date £' : 'Price for Work Done to Date £';
     let prev = 0;
     const rows = p.valuations.map(v => {
@@ -524,12 +525,13 @@
       return `<tr><td>${inp(b('no'), v.no, 'int', 'style="min-width:60px"')}</td><td>${inp(b('assessmentDate'), v.assessmentDate, 'date')}</td><td>${inp(b('certifiedDate'), v.certifiedDate, 'date')}</td>
         <td>${inp(b('gross'), v.gross, 'money')}</td><td>${inp(b('retention'), v.retention, 'money')}</td>
         <td>${inp(b('net'), v.net, 'money', `placeholder="${esc(fmt.input((v.gross || 0) - (v.retention || 0)))}"`)}</td>
+        ${extra.map(x => `<td>${inp(b(`split.${x}`), v.split?.[x], 'money')}</td>`).join('')}
         <td class="num">${fmt.money(period, { dp: 2, minus: true })}</td><td class="wide">${inp(b('notes'), v.notes)}</td>
         <td><button class="icon" data-action="del-row" data-rlist="valuations" data-id="${v.id}" title="Delete">✕</button></td></tr>`;
     }).join('');
     return `<div class="pagehead"><h1>Payments</h1><span class="sub">${pay.next ? `Next assessment ${fmt.dMed(pay.next)}` : 'Cumulative figures per assessment'}</span></div>
       <div class="toolbar"><button class="btn primary" data-action="upload-certs" title="Read the payment certificates (PDF) and add or update the valuations">Upload certificates (PDF)…</button><button class="btn ghost" data-action="import" data-type="valuations">Import</button><span class="sp"></span><button class="btn ghost" data-action="add-row" data-rlist="valuations">＋ Add valuation</button></div>
-      ${p.valuations.length ? `<div class="tablewrap"><table class="data"><thead><tr><th>No</th><th>Assessed</th><th>Certified</th><th class="num">${label.replace(' £', '')}</th><th class="num">Retention</th><th class="num">Net to date</th><th class="num">This period</th><th>Notes</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
+      ${p.valuations.length ? `<div class="tablewrap"><table class="data"><thead><tr><th>No</th><th>Assessed</th><th>Certified</th><th class="num">${label.replace(' £', '')}</th><th class="num">Retention</th><th class="num">Net to date</th>${extra.map(x => `<th class="num">of which ${esc(x)}<br>to date</th>`).join('')}<th class="num">This period</th><th>Notes</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
         : '<div class="panel empty"><p>No valuations yet.</p><button class="btn primary" data-action="upload-certs">Upload the payment certificates (PDF)</button></div>'}`;
   }
 
@@ -537,6 +539,7 @@
     const p = S.p, asAt = U.today(), t = NEC.totals(p, asAt);
     const rows = NEC.cashflow(p, asAt);
     const byM = Object.fromEntries(p.cashflow.rows.map(r => [r.month, r]));
+    const extra = NEC.schemesOf(p).slice(1);
     let b = 0, f = 0;
     const chartRows = [];
     const body = rows.map(r => {
@@ -547,6 +550,7 @@
       return `<tr><td>${String(r.no).padStart(2, '0')}</td><td>${fmt.mon(r.month)}</td><td>${cell('budget', row?.budget)}</td><td class="num">${fmt.money(b, { dp: 0 })}</td>
         <td>${cell('forecast', row?.forecast)}</td><td class="num">${fmt.money(f, { dp: 0 })}</td>
         <td class="num">${r.actual == null ? '' : fmt.money(r.actual, { dp: 0, minus: true })}</td><td class="num">${r.actualCum == null ? '' : fmt.money(r.actualCum, { dp: 0 })}</td>
+        ${extra.map(x => `<td>${row ? inp(R('cashflow.rows', row.id, `sf.${x}`), row.sf?.[x], 'money') : ''}</td><td class="num">${r.actual == null ? '' : fmt.money(r.sa[x] || 0, { dp: 0, minus: true })}</td>`).join('')}
         <td>${row ? `<button class="icon" data-action="del-row" data-rlist="cashflow.rows" data-id="${row.id}" title="Remove month">✕</button>` : ''}</td></tr>`;
     }).join('');
     const lb = Report.cashflowLabels({ t });
@@ -557,11 +561,13 @@
         <button class="btn ghost" data-action="import" data-type="cashflow">Import</button>
         <button class="btn ghost" data-action="auto-forecast" title="Keep the forecast's shape and rebalance the months after the last payment to the forecast total">Rebalance</button>
         <span class="sp"></span>
+        <label class="chk muted" title="Split the final account forecast and payments by scheme in the report, e.g. Main Scheme, DFR (the first takes what the others don't)">Schemes ${inp(B('cashflow.schemesText'), p.cashflow.schemesText, 'text', 'placeholder="e.g. Main Scheme, DFR" style="width:170px"')}</label>
+        <button class="btn ghost" data-action="scheme-split" title="Take each scheme's forecast and payments from a report workbook issued from Excel">Split from a report…</button>
         ${sel(B('cashflow.split'), p.cashflow.split, [['auto', 'Report: automatic layout'], ['single', 'Report: one table'], ['yearly', 'Report: split by year']])}
         <button class="btn ghost" data-action="fill-months" title="Add any missing months up to planned Completion">＋ Months</button>
       </div>
       ${Math.abs(diff) > 1 && rows.length ? `<div class="note warn">The ${esc(lb.forecast.toLowerCase())} totals ${money(f)}, which is ${money(Math.abs(diff))} ${diff > 0 ? 'more' : 'less'} than the current forecast of ${money(t.cashflowTotal)}. Use "Rebalance" to bring it back in line.</div>` : ''}
-      ${rows.length ? `<div class="cols"><div class="tablewrap"><table class="data"><thead><tr><th>No</th><th>Month</th><th class="num">${esc(lb.budget)} £</th><th class="num">Cumulative</th><th class="num">${esc(lb.forecast)} £</th><th class="num">Cumulative</th><th class="num">Actual £</th><th class="num">Cumulative</th><th></th></tr></thead><tbody>${body}</tbody></table></div>
+      ${rows.length ? `<div class="cols"><div class="tablewrap"><table class="data"><thead><tr><th>No</th><th>Month</th><th class="num">${esc(lb.budget)} £</th><th class="num">Cumulative</th><th class="num">${esc(lb.forecast)} £</th><th class="num">Cumulative</th><th class="num">Actual £</th><th class="num">Cumulative</th>${extra.map(x => `<th class="num">of which ${esc(x)}<br>forecast £</th><th class="num">${esc(x)}<br>actual £</th>`).join('')}<th></th></tr></thead><tbody>${body}</tbody></table></div>
         <div class="report chartbox" style="align-self:start">${Report.chart(chartRows, lb, { h: 420 })}</div></div>`
         : '<div class="panel empty">No cashflow yet. Use "S-curve" for a typical construction spend profile from the Starting Date to Completion, or import the tender cashflow.</div>'}`;
   }
@@ -768,6 +774,23 @@ You can edit any month afterwards.`)) return;
     'upload-reports': () => uploadReportsModal(),
     'upload-certs': () => uploadCertsModal(),
     'prog-apply': () => applyProgramme(),
+    'scheme-split': () => {
+      const inpF = document.createElement('input');
+      inpF.type = 'file'; inpF.accept = '.xlsx,.xlsm';
+      inpF.onchange = async () => {
+        const f = inpF.files[0];
+        if (!f) return;
+        try {
+          const sp = await History.readSplit(await f.arrayBuffer());
+          if (!sp) return toast('No scheme columns (e.g. "Final Account Forecast DFR") were found in that workbook.');
+          const n = History.applySplit(S.p, sp);
+          safe(() => NEC.syncActuals(S.p, U.today()));
+          touch(); render();
+          toast(`Split into ${sp.schemes.join(' and ')}: forecasts by month, and payments on ${n} valuation${n === 1 ? '' : 's'}.`);
+        } catch (e) { toast(e.message); }
+      };
+      inpF.click();
+    },
     'prog-cancel': () => { S.prog = {}; render(); },
     'issue-report': () => {
       const r = curReport();
@@ -906,6 +929,7 @@ You can edit any month afterwards.`)) return;
     if (last) {
       for (const k of ['ces', 'valuations', 'option', 'client', 'clientContact', 'pm', 'contractor']) S.p[k] = U.clone(last.data[k]);
       S.p.cashflow.rows = U.clone(last.data.cashflow.rows);
+      for (const k of ['schemesText', 'splitActuals']) if (last.data.cashflow[k] != null) S.p.cashflow[k] = U.clone(last.data.cashflow[k]);
       S.p.contract = U.clone(last.data.contract);
       S.p.programme = U.clone(last.data.programme);
     }
@@ -979,7 +1003,9 @@ You can edit any month afterwards.`)) return;
       const fields = { assessmentDate: r.assessmentDate, certifiedDate: r.certifiedDate, gross: r.gross, retention: r.retention ?? 0, net: r.net };
       for (const k of Object.keys(fields)) if (fields[k] == null) delete fields[k];
       const cur = S.p.valuations.find(v => v.no === r.no);
-      if (cur) { Object.assign(cur, fields); if (!cur.notes) cur.notes = r.name; updated++; }
+      const known = r.assessmentDate && S.p.cashflow.splitActuals?.[r.assessmentDate.slice(0, 7)];
+      if (known) fields.split = { ...known };
+      if (cur) { Object.assign(cur, fields); if (!cur.notes || /cashflow sheet/.test(cur.notes)) cur.notes = r.name; updated++; }
       else { S.p.valuations.push({ id: U.uid(), no: r.no, assessmentDate: null, certifiedDate: null, gross: null, retention: 0, net: null, ...fields, notes: r.name }); added++; }
     }
     S.p.valuations.sort((a, b) => (a.no || 0) - (b.no || 0));

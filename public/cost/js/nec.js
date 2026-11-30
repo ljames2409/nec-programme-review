@@ -257,11 +257,26 @@
   }
 
   // Month-by-month cashflow: budget and forecast from the Cashflow tab, actuals from valuations.
+  // Schemes the cashflow is split into ("Main Scheme, DFR"): the first takes what the others don't. The total
+  // forecast and the certified totals stay as they are; each further scheme has its own monthly forecast (row.sf) and
+  // its own certified amount to date on each valuation (v.split).
+  function schemesOf(p) {
+    const names = String(p.cashflow?.schemesText || '').split(',').map(x => x.trim()).filter(Boolean);
+    return names.length > 1 ? names : [];
+  }
+
   function cashflow(p, asAt) {
     const rows = p.cashflow?.rows || [];
     const vals = view(p, asAt).vals;
-    const actualCum = {};
-    for (const v of vals) if (v.assessmentDate) actualCum[v.assessmentDate.slice(0, 7)] = netOf(v);
+    const extra = schemesOf(p).slice(1);
+    const actualCum = {}, splitCum = {};
+    for (const v of vals) if (v.assessmentDate) {
+      const m = v.assessmentDate.slice(0, 7);
+      actualCum[m] = netOf(v);
+      const known = p.cashflow?.splitActuals?.[m] || {};
+      // A scheme with no figure for a valuation stays where it was (nothing paid for it that month).
+      if (extra.length) splitCum[m] = Object.fromEntries(extra.map(x => [x, v.split?.[x] ?? known[x] ?? null]));
+    }
     const months = new Set(rows.map(r => r.month));
     Object.keys(actualCum).forEach(m => months.add(m));
     const list = [...months].filter(Boolean).sort();
@@ -270,12 +285,20 @@
     const byM = Object.fromEntries(rows.map(r => [r.month, r]));
     const lastActual = Object.keys(actualCum).sort().pop();
     let prev = 0;
+    const prevS = Object.fromEntries(extra.map(x => [x, 0]));
     return all.map((m, i) => {
       const r = byM[m] || {};
       let actual = null, aCum = null;
-      if (actualCum[m] != null) { aCum = actualCum[m]; actual = aCum - prev; prev = aCum; }
-      else if (lastActual && m < lastActual) { actual = 0; aCum = prev; }
-      return { no: i + 1, month: m, payMonth: U.addMonths(m, 1), budget: r.budget ?? 0, forecast: r.forecast ?? null, actual, actualCum: aCum };
+      const sa = {}, saCum = {}, sf = {};
+      if (actualCum[m] != null) {
+        aCum = actualCum[m]; actual = aCum - prev; prev = aCum;
+        for (const x of extra) { saCum[x] = splitCum[m][x] == null ? prevS[x] : +splitCum[m][x]; sa[x] = saCum[x] - prevS[x]; prevS[x] = saCum[x]; }
+      } else if (lastActual && m < lastActual) {
+        actual = 0; aCum = prev;
+        for (const x of extra) { sa[x] = 0; saCum[x] = prevS[x]; }
+      }
+      for (const x of extra) sf[x] = r.sf?.[x] ?? null;
+      return { no: i + 1, month: m, payMonth: U.addMonths(m, 1), budget: r.budget ?? 0, forecast: r.forecast ?? null, actual, actualCum: aCum, sf, sa, saCum };
     });
   }
 
@@ -354,14 +377,27 @@
     if (!rows.length) return false;
     const { act, last, cum } = actualsByMonth(p, asAt);
     if (!last) return false;
-    let changed = false;
+    let changed = false, totalChanged = false;
     for (const m of Object.keys(act)) {
       let r = rows.find(x => x.month === m);
       if (!r) { r = { id: U.uid(), month: m, budget: 0, forecast: null }; rows.push(r); }
-      if (r.forecast == null || Math.abs(r.forecast - act[m]) > 0.005) { r.forecast = act[m]; changed = true; }
+      if (r.forecast == null || Math.abs(r.forecast - act[m]) > 0.005) { r.forecast = act[m]; changed = totalChanged = true; }
+    }
+    const extra = schemesOf(p).slice(1);
+    if (extra.length) {
+      for (const c of cashflow(p, asAt)) {
+        if (c.actual == null) continue;
+        const r = rows.find(x => x.month === c.month);
+        if (!r) continue;
+        for (const x of extra) {
+          const v = Math.round((c.sa[x] || 0) * 100) / 100;
+          if (r.sf?.[x] == null || Math.abs(r.sf[x] - v) > 0.005) { r.sf = { ...(r.sf || {}), [x]: v }; changed = true; }
+        }
+      }
     }
     if (!changed) return false;
     rows.sort((a, b) => (a.month < b.month ? -1 : 1));
+    if (!totalChanged) return true;
     const remaining = totals(p, asAt).cashflowTotal - cum;
     const tail = rows.filter(r => r.month > last);
     const cur = U.sum(tail, r => r.forecast || 0);
@@ -589,7 +625,7 @@
   g.NEC = {
     OPTIONS, FAMILY_NOTES, CE_STATUSES, AC_STATUSES, DEAD, DEFAULT_SECTIONS, DEFAULT_TEXT, OLD_TEXT,
     newProject, guessCeStatus, guessEwStatus, ceForecast, ceCostStatus, ceSavingPct, netOf,
-    view, shareCalc, totals, programme, payment, cashflow, autoForecast, ewStatus, sCurveCashflow, sCurveShares, syncActuals, summary, prevReport,
+    view, shareCalc, totals, programme, payment, cashflow, schemesOf, autoForecast, ewStatus, sCurveCashflow, sCurveShares, syncActuals, summary, prevReport,
     movement, stats, reportContext, autoText
   };
 })(typeof window !== 'undefined' ? window : globalThis);
